@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Apple, Check, Copy, Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  AppRelease,
+  checkForAppUpdate,
+  openAppUpdate,
+} from '../services/appUpdate';
 
 const SHARED_APP_URL = 'https://ais-pre-arvfii7ymim4mzbuzfh4sg-1051134829281.europe-west2.run.app';
 
@@ -9,6 +14,14 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
   const [openGuide, setOpenGuide] = useState(false);
   const [tab, setTab] = useState<'android' | 'ios'>(isIOS ? 'ios' : 'android');
   const [copied, setCopied] = useState(false);
+  const [appUpdate, setAppUpdate] = useState<AppRelease | null>(null);
+  const [updateCheckFailed, setUpdateCheckFailed] = useState(false);
+
+  useEffect(() => {
+    void checkForAppUpdate()
+      .then(setAppUpdate)
+      .catch(() => setUpdateCheckFailed(true));
+  }, []);
 
   if (isInstalled) {
     return null;
@@ -95,6 +108,21 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
 
             {tab === 'android' ? (
               <div className="flex flex-col gap-2.5">
+                {appUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => void openAppUpdate(appUpdate)}
+                    className="h-11 rounded-xl bg-[#ffc424] hover:bg-[#fde047] text-[#1c1300] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+                  >
+                    <Download className="w-4 h-4" />
+                    Yeni sürümü yükle ({appUpdate.version})
+                  </button>
+                )}
+                {!appUpdate && updateCheckFailed && (
+                  <p className="text-[11px] text-amber-200">
+                    Güncelleme kontrolü şu anda yapılamadı.
+                  </p>
+                )}
                 {isInstallable && (
                   <button
                     type="button"

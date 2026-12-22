@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.karadeniz.oyunkahvesi"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode project.findProperty('versionCode')?.toInteger() ?: 1
+        versionName project.findProperty('versionName')?.toString() ?: "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
