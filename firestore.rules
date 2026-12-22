@@ -1,0 +1,595 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function isVerifiedAdmin() {
+      return isSignedIn() && (
+        (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'ffurkanffirat@gmail.com' &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Entity validation blueprints
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'role', 'balance', 'totalEarned', 'totalLost', 'netProfit', 'wins', 'losses', 'gamesPlayed', 'xp', 'level', 'lastDailyBonusAt', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'balance', 'totalEarned', 'totalLost', 'netProfit', 'wins', 'losses', 'gamesPlayed', 'xp', 'level', 'lastDailyBonusAt', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
+        && (!('photoUrl' in d) || (d.photoUrl is string && d.photoUrl.size() <= 500))
+        && (d.role == 'player' || d.role == 'admin')
+        && d.balance is number && d.balance >= 0 && d.balance <= 100000000
+        && d.totalEarned is number && d.totalEarned >= 0 && d.totalEarned <= 1000000000
+        && d.totalLost is number && d.totalLost >= 0 && d.totalLost <= 1000000000
+        && d.netProfit is number && d.netProfit >= -1000000000 && d.netProfit <= 1000000000
+        && d.wins is number && d.wins >= 0
+        && d.losses is number && d.losses >= 0
+        && d.gamesPlayed is number && d.gamesPlayed >= 0
+        && d.xp is number && d.xp >= 0
+        && d.level is number && d.level >= 1 && d.level <= 100
+        && d.lastDailyBonusAt is number && d.lastDailyBonusAt >= 0
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d) {
+      return d.keys().hasAll(['uid', 'email', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(d.uid)
+        && d.email is string && d.email.size() <= 200
+        && d.createdAt is timestamp;
+    }
+
+    function isValidMatchLedger(d) {
+      return d.keys().hasAll(['ownerId', 'gameType', 'result', 'delta', 'stake', 'balanceAfter', 'note', 'createdAt'])
+        && d.keys().hasOnly(['ownerId', 'gameType', 'result', 'delta', 'stake', 'balanceAfter', 'note', 'createdAt'])
+        && isValidId(d.ownerId)
+        && d.gameType in ['monopoly', 'tavla', 'okey', 'okey101', 'dama', 'satranc', 'adamasmaca', 'xox', 'bulmaca', 'cizbil', 'uno', 'bingo', 'kelimeoyunu', 'spaceteam', 'kelimelik', 'king', 'tabu', 'yahtzee', 'amongus', 'yugioh', 'ticaret', 'bonus', 'gift']
+        && d.result in ['win', 'loss', 'draw', 'bonus', 'gift']
+        && d.delta is number && d.delta >= -200000 && d.delta <= 500000
+        && d.stake is number && d.stake >= 0 && d.stake <= 100000
+        && d.balanceAfter is number && d.balanceAfter >= 0 && d.balanceAfter <= 100000000
+        && d.note is string && d.note.size() <= 160
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAdminGift(d) {
+      return d.keys().hasAll(['createdBy', 'senderName', 'targetUid', 'amount', 'title', 'message', 'createdAt'])
+        && d.keys().hasOnly(['createdBy', 'senderName', 'targetUid', 'amount', 'title', 'message', 'createdAt'])
+        && isValidId(d.createdBy)
+        && d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 40
+        && isValidId(d.targetUid)
+        && d.amount is number && d.amount >= 50 && d.amount <= 250000
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 80
+        && d.message is string && d.message.size() <= 240
+        && d.createdAt is timestamp;
+    }
+
+    function isValidClaimedGift(d) {
+      return d.keys().hasAll(['ownerId', 'giftId', 'amount', 'claimedAt'])
+        && d.keys().hasOnly(['ownerId', 'giftId', 'amount', 'claimedAt'])
+        && isValidId(d.ownerId)
+        && isValidId(d.giftId)
+        && d.amount is number && d.amount >= 1 && d.amount <= 250000
+        && d.claimedAt is timestamp;
+    }
+
+    function isValidChatMessage(d) {
+      return d.keys().hasAll(['authorId', 'authorName', 'isAdmin', 'text', 'kind', 'createdAt'])
+        && d.keys().hasOnly(['authorId', 'authorName', 'isAdmin', 'text', 'kind', 'createdAt'])
+        && isValidId(d.authorId)
+        && d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 40
+        && d.isAdmin is bool
+        && d.text is string && d.text.size() >= 1 && d.text.size() <= 300
+        && d.kind in ['chat', 'announcement', 'gift_alert']
+        && d.createdAt is timestamp;
+    }
+
+    function isValidTicaretRanking(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'isAdmin', 'netWorth', 'cash', 'bankDeposit', 'loan', 'day', 'propsCount', 'carsCount', 'totalProfit', 'dailyRent', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'isAdmin', 'netWorth', 'cash', 'bankDeposit', 'loan', 'day', 'propsCount', 'carsCount', 'totalProfit', 'dailyRent', 'xp', 'level', 'title', 'companyName', 'updatedAt'])
+        && isValidId(d.uid)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
+        && (!('photoUrl' in d) || (d.photoUrl is string && d.photoUrl.size() <= 500))
+        && d.isAdmin is bool
+        && d.netWorth is number && d.netWorth >= -1000000000 && d.netWorth <= 10000000000
+        && d.cash is number && d.cash >= 0 && d.cash <= 10000000000
+        && d.bankDeposit is number && d.bankDeposit >= 0 && d.bankDeposit <= 10000000000
+        && d.loan is number && d.loan >= 0 && d.loan <= 10000000000
+        && d.day is number && d.day >= 1 && d.day <= 1000000
+        && d.propsCount is number && d.propsCount >= 0 && d.propsCount <= 500
+        && d.carsCount is number && d.carsCount >= 0 && d.carsCount <= 500
+        && d.totalProfit is number && d.totalProfit >= -10000000000 && d.totalProfit <= 10000000000
+        && d.dailyRent is number && d.dailyRent >= 0 && d.dailyRent <= 1000000000
+        && (!('xp' in d) || (d.xp is number && d.xp >= 0 && d.xp <= 10000000))
+        && (!('level' in d) || (d.level is number && d.level >= 1 && d.level <= 100))
+        && (!('title' in d) || (d.title is string && d.title.size() <= 40))
+        && (!('companyName' in d) || (d.companyName is string && d.companyName.size() <= 50))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTicaretSave(d) {
+      return d.keys().hasAll(['ownerId', 'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news', 'props', 'cars', 'inventory', 'propPrices', 'carPrices', 'comPrices', 'comPrev', 'totalProfit', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news', 'props', 'cars', 'inventory', 'propPrices', 'carPrices', 'comPrices', 'comPrev', 'totalProfit', 'xp', 'companyName', 'jobId', 'shiftsDone', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && d.day is number && d.day >= 1 && d.day <= 1000000
+        && d.cash is number && d.cash >= 0 && d.cash <= 10000000000
+        && d.bankDeposit is number && d.bankDeposit >= 0 && d.bankDeposit <= 10000000000
+        && d.loan is number && d.loan >= 0 && d.loan <= 10000000000
+        && d.energy is number && d.energy >= 0 && d.energy <= 20
+        && d.news is string && d.news.size() <= 240
+        && d.props is list && d.props.size() <= 100 && (d.props.size() == 0 || d.props[0] is map)
+        && d.cars is list && d.cars.size() <= 100 && (d.cars.size() == 0 || d.cars[0] is map)
+        && d.inventory is map && d.inventory.size() <= 30
+        && d.propPrices is map && d.propPrices.size() <= 30
+        && d.carPrices is map && d.carPrices.size() <= 50
+        && d.comPrices is map && d.comPrices.size() <= 30
+        && d.comPrev is map && d.comPrev.size() <= 30
+        && d.totalProfit is number && d.totalProfit >= -10000000000 && d.totalProfit <= 10000000000
+        && (!('xp' in d) || (d.xp is number && d.xp >= 0 && d.xp <= 10000000))
+        && (!('companyName' in d) || (d.companyName is string && d.companyName.size() <= 50))
+        && (!('jobId' in d) || (d.jobId is string && d.jobId.size() <= 32))
+        && (!('shiftsDone' in d) || (d.shiftsDone is number && d.shiftsDone >= 0 && d.shiftsDone <= 1000000))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCompany(d) {
+      return d.keys().hasAll(['ownerId', 'ownerName', 'name', 'sector', 'level', 'workerIds', 'workerCount', 'dailyRevenue', 'dailySalary', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'ownerName', 'name', 'sector', 'level', 'workerIds', 'workerCount', 'dailyRevenue', 'dailySalary', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && d.ownerName is string && d.ownerName.size() >= 1 && d.ownerName.size() <= 40
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 50
+        && d.sector is string && d.sector.size() >= 2 && d.sector.size() <= 32
+        && d.level is number && d.level >= 1 && d.level <= 100
+        && d.workerIds is list && d.workerIds.size() <= 25 && (d.workerIds.size() == 0 || d.workerIds[0] is string)
+        && d.workerCount is number && d.workerCount >= 0 && d.workerCount <= 25
+        && d.dailyRevenue is number && d.dailyRevenue >= 0 && d.dailyRevenue <= 50000000
+        && d.dailySalary is number && d.dailySalary >= 0 && d.dailySalary <= 50000000
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCompanyWorker(d) {
+      return d.keys().hasAll(['companyId', 'ownerId', 'workerUid', 'workerName', 'roleTitle', 'dailySalary', 'dailyOutput', 'hiredAt'])
+        && d.keys().hasOnly(['companyId', 'ownerId', 'workerUid', 'workerName', 'roleTitle', 'dailySalary', 'dailyOutput', 'hiredAt'])
+        && isValidId(d.companyId)
+        && isValidId(d.ownerId)
+        && isValidId(d.workerUid)
+        && d.workerName is string && d.workerName.size() >= 1 && d.workerName.size() <= 40
+        && d.roleTitle is string && d.roleTitle.size() >= 2 && d.roleTitle.size() <= 40
+        && d.dailySalary is number && d.dailySalary >= 0 && d.dailySalary <= 5000000
+        && d.dailyOutput is number && d.dailyOutput >= 0 && d.dailyOutput <= 10000000
+        && d.hiredAt is timestamp;
+    }
+
+    function isValidMarketListing(d) {
+      return d.keys().hasAll(['sellerId', 'sellerName', 'itemType', 'itemId', 'itemName', 'brandOrDistrict', 'condition', 'itemLevel', 'maintained', 'askPrice', 'note', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['sellerId', 'sellerName', 'itemType', 'itemId', 'itemName', 'brandOrDistrict', 'condition', 'itemLevel', 'maintained', 'askPrice', 'note', 'status', 'buyerId', 'buyerName', 'soldPrice', 'sellerClaimed', 'buyerClaimed', 'createdAt', 'updatedAt'])
+        && isValidId(d.sellerId)
+        && d.sellerName is string && d.sellerName.size() >= 1 && d.sellerName.size() <= 40
+        && d.itemType in ['car', 'property']
+        && d.itemId is string && d.itemId.size() >= 1 && d.itemId.size() <= 40
+        && d.itemName is string && d.itemName.size() >= 1 && d.itemName.size() <= 80
+        && d.brandOrDistrict is string && d.brandOrDistrict.size() >= 1 && d.brandOrDistrict.size() <= 50
+        && d.condition is string && d.condition.size() >= 1 && d.condition.size() <= 40
+        && d.itemLevel is number && d.itemLevel >= 1 && d.itemLevel <= 3
+        && d.maintained is bool
+        && d.askPrice is number && d.askPrice >= 100 && d.askPrice <= 500000000
+        && d.note is string && d.note.size() <= 160
+        && d.status in ['open', 'sold', 'cancelled']
+        && (!('buyerId' in d) || isValidId(d.buyerId))
+        && (!('buyerName' in d) || (d.buyerName is string && d.buyerName.size() <= 40))
+        && (!('soldPrice' in d) || (d.soldPrice is number && d.soldPrice >= 0 && d.soldPrice <= 500000000))
+        && (!('sellerClaimed' in d) || d.sellerClaimed is bool)
+        && (!('buyerClaimed' in d) || d.buyerClaimed is bool)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDmThread(d) {
+      return d.keys().hasAll(['participantIds', 'participantNames', 'lastText', 'lastSenderId', 'updatedAt'])
+        && d.keys().hasOnly(['participantIds', 'participantNames', 'lastText', 'lastSenderId', 'updatedAt'])
+        && d.participantIds is list && d.participantIds.size() == 2
+        && d.participantIds[0] is string && d.participantIds[1] is string
+        && d.participantIds[0] != d.participantIds[1]
+        && d.participantNames is map && d.participantNames.size() == 2
+        && d.lastText is string && d.lastText.size() <= 200
+        && isValidId(d.lastSenderId)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDmMessage(d) {
+      return d.keys().hasAll(['senderId', 'senderName', 'participantIds', 'kind', 'text', 'createdAt'])
+        && d.keys().hasOnly(['senderId', 'senderName', 'participantIds', 'kind', 'text', 'listingId', 'itemName', 'itemType', 'offerPrice', 'offerStatus', 'createdAt'])
+        && isValidId(d.senderId)
+        && d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 40
+        && d.participantIds is list && d.participantIds.size() == 2
+        && d.participantIds[0] is string && d.participantIds[1] is string
+        && d.kind in ['text', 'offer', 'system']
+        && d.text is string && d.text.size() >= 1 && d.text.size() <= 300
+        && (!('listingId' in d) || isValidId(d.listingId))
+        && (!('itemName' in d) || (d.itemName is string && d.itemName.size() <= 80))
+        && (!('itemType' in d) || d.itemType in ['car', 'property'])
+        && (!('offerPrice' in d) || (d.offerPrice is number && d.offerPrice >= 0 && d.offerPrice <= 500000000))
+        && (!('offerStatus' in d) || d.offerStatus in ['pending', 'accepted', 'rejected', 'countered'])
+        && d.createdAt is timestamp;
+    }
+
+    // Admins registry (managed externally; readable by self only)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Public player profiles (NO PII email stored here)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      // Bounded leaderboard query allowed for signed-in users (no PII in doc)
+      allow list: if isSignedIn() && resource.data.role in ['player', 'admin'];
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && (incoming().role == 'player' || (incoming().role == 'admin' && isVerifiedAdmin()))
+        && incoming().balance == 5000
+        && incoming().totalEarned == 0
+        && incoming().totalLost == 0
+        && incoming().netProfit == 0
+        && incoming().wins == 0
+        && incoming().losses == 0
+        && incoming().gamesPlayed == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner updates displayName/photoUrl or wallet after match/bonus/gift
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'balance', 'totalEarned', 'totalLost', 'netProfit',
+              'wins', 'losses', 'gamesPlayed', 'xp', 'level', 'lastDailyBonusAt', 'updatedAt'
+            ])
+            && incoming().balance <= existing().balance + 250000
+          ) ||
+          // Tier 2: Verified Admin may send direct balance gift to any player
+          (isVerifiedAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'totalEarned', 'netProfit', 'updatedAt'
+            ])
+            && incoming().balance >= existing().balance
+            && incoming().balance <= existing().balance + 250000
+          )
+        );
+
+      allow delete: if false;
+
+      // Isolated private PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isVerifiedAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId)
+          && isOwner(userId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == userId
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Per-user match earnings/loss ledger
+      match /matches/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isVerifiedAdmin());
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(matchId)
+          && isSignedIn()
+          && isValidMatchLedger(incoming())
+          && (
+            (isOwner(userId) && incoming().ownerId == userId) ||
+            (isVerifiedAdmin() && incoming().ownerId == userId && incoming().gameType == 'gift')
+          )
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Claimed admin gifts tracker
+      match /claimed_gifts/{giftId} {
+        allow get: if isValidId(userId) && isValidId(giftId) && isOwner(userId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(giftId)
+          && isOwner(userId)
+          && isValidClaimedGift(incoming())
+          && incoming().ownerId == userId
+          && incoming().giftId == giftId
+          && exists(/databases/$(database)/documents/gifts/$(giftId))
+          && incoming().claimedAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Owner-scoped full cloud save for Gerçek Hayat Ticaret Simülatörü
+      match /saves/{saveId} {
+        allow get: if isValidId(userId) && isValidId(saveId) && (isOwner(userId) || isVerifiedAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(saveId)
+          && isOwner(userId)
+          && saveId == 'ticaret'
+          && isValidTicaretSave(incoming())
+          && incoming().ownerId == userId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(saveId)
+          && isOwner(userId)
+          && saveId == 'ticaret'
+          && isValidTicaretSave(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news',
+            'props', 'cars', 'inventory', 'propPrices', 'carPrices',
+            'comPrices', 'comPrev', 'totalProfit', 'xp', 'companyName',
+            'jobId', 'shiftsDone', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(saveId) && isOwner(userId) && saveId == 'ticaret';
+      }
+    }
+
+    // Admin gifts (global 'all' or targeted user UID)
+    match /gifts/{giftId} {
+      allow get: if isValidId(giftId) && isSignedIn() && (
+        resource.data.targetUid == 'all' ||
+        resource.data.targetUid == request.auth.uid ||
+        isVerifiedAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.targetUid == 'all' ||
+        resource.data.targetUid == request.auth.uid ||
+        isVerifiedAdmin()
+      );
+      allow create: if isValidId(giftId)
+        && isVerifiedAdmin()
+        && isValidAdminGift(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(giftId) && isVerifiedAdmin();
+    }
+
+    // Global Sohbet Odası messages
+    match /chat_messages/{msgId} {
+      allow get: if isValidId(msgId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.kind in ['chat', 'announcement', 'gift_alert'];
+      allow create: if isValidId(msgId)
+        && isSignedIn()
+        && isValidChatMessage(incoming())
+        && incoming().authorId == request.auth.uid
+        && (
+          (incoming().isAdmin == false && incoming().kind == 'chat') ||
+          isVerifiedAdmin()
+        )
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(msgId) && (isVerifiedAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    // Public Gerçek Hayat Ticaret Simülatörü player rankings (no PII)
+    match /ticaret_rankings/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.netWorth >= -1000000000;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidTicaretRanking(incoming())
+        && incoming().uid == userId
+        && (incoming().isAdmin == false || isVerifiedAdmin())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidTicaretRanking(incoming())
+        && incoming().uid == existing().uid
+        && (incoming().isAdmin == false || isVerifiedAdmin())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoUrl', 'isAdmin', 'netWorth', 'cash', 'bankDeposit',
+          'loan', 'day', 'propsCount', 'carsCount', 'totalProfit', 'dailyRent',
+          'xp', 'level', 'title', 'companyName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isVerifiedAdmin();
+    }
+
+    // Player-founded companies & hired player workers
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.workerCount >= 0;
+      allow create: if isValidId(companyId)
+        && (isOwner(companyId) || isVerifiedAdmin())
+        && isValidCompany(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId)
+        && isSignedIn()
+        && isValidCompany(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isOwner(companyId) || isVerifiedAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sector', 'level', 'workerIds', 'workerCount',
+              'dailyRevenue', 'dailySalary', 'updatedAt'
+            ])
+          ) ||
+          (request.auth.uid in existing().workerIds
+            && !(request.auth.uid in incoming().workerIds)
+            && incoming().workerCount == existing().workerCount - 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workerIds', 'workerCount', 'dailyRevenue', 'dailySalary', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(companyId) && (isOwner(companyId) || isVerifiedAdmin());
+
+      match /workers/{workerUid} {
+        allow get: if isValidId(companyId) && isValidId(workerUid) && isSignedIn();
+        allow list: if isSignedIn() && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.workerUid == request.auth.uid ||
+          isVerifiedAdmin()
+        );
+        allow create: if isValidId(companyId) && isValidId(workerUid)
+          && (isOwner(companyId) || isVerifiedAdmin())
+          && exists(/databases/$(database)/documents/companies/$(companyId))
+          && isValidCompanyWorker(incoming())
+          && incoming().companyId == companyId
+          && incoming().workerUid == workerUid
+          && incoming().hiredAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(workerUid)
+          && (isOwner(companyId) || isVerifiedAdmin())
+          && isValidCompanyWorker(incoming())
+          && incoming().companyId == existing().companyId
+          && incoming().workerUid == existing().workerUid
+          && incoming().ownerId == existing().ownerId
+          && incoming().hiredAt == existing().hiredAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'roleTitle', 'dailySalary', 'dailyOutput'
+          ]);
+        allow delete: if isValidId(companyId) && isValidId(workerUid) && (
+          isOwner(companyId) || isOwner(workerUid) || isVerifiedAdmin()
+        );
+      }
+    }
+
+    // Second-hand (2. El) car & property marketplace listings
+    match /market_listings/{listingId} {
+      allow get: if isValidId(listingId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.status in ['open', 'sold', 'cancelled'];
+      allow create: if isValidId(listingId)
+        && isSignedIn()
+        && isValidMarketListing(incoming())
+        && incoming().sellerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId)
+        && isSignedIn()
+        && isValidMarketListing(incoming())
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Seller or Admin manages listing, accepts negotiated deal, cancels, or claims proceeds
+          ((isOwner(existing().sellerId) || isVerifiedAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'askPrice', 'note', 'status', 'buyerId', 'buyerName', 'soldPrice',
+              'sellerClaimed', 'buyerClaimed', 'updatedAt'
+            ])
+          ) ||
+          // Buyer purchases an open listing directly at asking price
+          (existing().status == 'open'
+            && existing().sellerId != request.auth.uid
+            && incoming().status == 'sold'
+            && incoming().buyerId == request.auth.uid
+            && incoming().soldPrice == existing().askPrice
+            && incoming().buyerClaimed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'buyerId', 'buyerName', 'soldPrice', 'buyerClaimed', 'updatedAt'
+            ])
+          ) ||
+          // Buyer marks an accepted negotiated listing as claimed/received (once)
+          (existing().status == 'sold'
+            && existing().buyerId == request.auth.uid
+            && (!('buyerClaimed' in existing()) || existing().buyerClaimed == false)
+            && incoming().buyerClaimed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'buyerClaimed', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(listingId) && (isOwner(existing().sellerId) || isVerifiedAdmin());
+    }
+
+    // Private 1-to-1 player chat & bargaining threads
+    match /dm_threads/{threadId} {
+      allow get: if isValidId(threadId) && isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || isVerifiedAdmin()
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || isVerifiedAdmin()
+      );
+      allow create: if isValidId(threadId)
+        && isSignedIn()
+        && isValidDmThread(incoming())
+        && request.auth.uid in incoming().participantIds
+        && incoming().lastSenderId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(threadId)
+        && isSignedIn()
+        && (request.auth.uid in existing().participantIds || isVerifiedAdmin())
+        && isValidDmThread(incoming())
+        && incoming().participantIds == existing().participantIds
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'participantNames', 'lastText', 'lastSenderId', 'updatedAt'
+        ]);
+      allow delete: if isValidId(threadId) && isVerifiedAdmin();
+
+      match /messages/{msgId} {
+        allow get: if isValidId(threadId) && isValidId(msgId) && isSignedIn() && (
+          request.auth.uid in resource.data.participantIds || isVerifiedAdmin()
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in resource.data.participantIds || isVerifiedAdmin()
+        );
+        allow create: if isValidId(threadId) && isValidId(msgId)
+          && isSignedIn()
+          && isValidDmMessage(incoming())
+          && request.auth.uid in incoming().participantIds
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(threadId) && isValidId(msgId)
+          && isSignedIn()
+          && (
+            (request.auth.uid in existing().participantIds
+              && request.auth.uid != existing().senderId
+              && existing().offerStatus == 'pending')
+            || isVerifiedAdmin()
+          )
+          && existing().kind == 'offer'
+          && isValidDmMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().participantIds == existing().participantIds
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['offerStatus']);
+        allow delete: if isValidId(threadId) && isValidId(msgId) && isVerifiedAdmin();
+      }
+    }
+  }
+}

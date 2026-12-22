@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --bg-obsidian: #07182c;
+  --bg-panel: #0f2c4e;
+  --bg-elevated: #153a66;
+  --gold-main: #ffb800;
+  --gold-light: #ffe066;
+  --gold-deep: #d98200;
+  --silver-main: #dceaff;
+  --silver-muted: #9ebbd9;
+  --silver-line: rgba(147, 197, 253, 0.22);
+}
+
+@layer base {
+  html {
+    min-height: 100%;
+    height: auto;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow-x: clip;
+    -webkit-overflow-scrolling: touch;
+    font-family: var(--font-sans);
+    background-color: var(--bg-obsidian);
+    color: #f4f8ff;
+  }
+
+  body {
+    min-height: 100%;
+    height: auto;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow-x: clip;
+    font-family: var(--font-sans);
+    background-color: var(--bg-obsidian);
+    color: #f4f8ff;
+  }
+
+  #root {
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow-x: clip;
+  }
+
+  button,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Turkey's classic most-played social game table background (Royal Navy & warm spotlight) */
+.felt-surface {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(56, 148, 255, 0.24) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 40%, #143f70 0%, #0b2442 58%, #061527 100%);
+}
+
+/* Iconic glossy amber-gold play button */
+.gold-btn {
+  background: linear-gradient(180deg, #ffd447 0%, #ffad00 58%, #e08600 100%);
+  color: #211400;
+  box-shadow: 0 4px 0 #9e5800, 0 8px 20px rgba(255, 173, 0, 0.28), inset 0 1px 0 rgba(255, 250, 214, 0.85);
+}
+.gold-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffe070 0%, #ffbc21 58%, #eb940a 100%);
+}
+.gold-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 2px 0 #9e5800, 0 4px 12px rgba(255, 173, 0, 0.24);
+}
+
+/* Glossy royal navy card/panel surface */
+.silver-panel {
+  background: linear-gradient(180deg, rgba(22, 60, 105, 0.94) 0%, rgba(12, 35, 64, 0.96) 100%);
+  border: 1px solid rgba(147, 197, 253, 0.24);
+  box-shadow: 0 10px 28px rgba(3, 12, 24, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.gold-text {
+  background: linear-gradient(180deg, #fff099 0%, #ffc424 55%, #f09500 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Subtle paper grain for Monopoly board */
+.board-linen {
+  background-color: #f3efe6;
+  background-image: radial-gradient(rgba(120, 96, 56, 0.06) 1px, transparent 0);
+  background-size: 16px 16px;
+}
+
+/* Safe area helpers for mobile notch / fullscreen */
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.safe-px {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Immersive CSS fullscreen fallback */
+.fullscreen-lock {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+}
+
+.app-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  -webkit-overflow-scrolling: touch;
+  z-index: 50 !important;
+}
+
+.fit-stage-active .okey-rack-shell,
+.fit-stage-inline .okey-rack-shell {
+  overflow: visible !important;
+}
+.fit-stage-active .okey-rack-shell {
+  touch-action: none !important;
+}
+
+.fit-stage-active {
+  max-width: 100% !important;
+  overflow: hidden !important;
+}
+
+.fit-stage-inline {
+  max-width: 100% !important;
+  overflow-x: clip !important;
+}
+
+/* Smooth board token hops & dice shake using compositor transforms only */
+@keyframes dice-roll {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-18deg) scale(1.08); }
+  50% { transform: rotate(22deg) scale(0.95); }
+  75% { transform: rotate(-10deg) scale(1.04); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+.animate-dice-roll {
+  animation: dice-roll 0.48s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes token-hop {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-6px) scale(1.12); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.animate-token-hop {
+  animation: token-hop 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes card-pop {
+  0% { opacity: 0; transform: translateY(16px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.animate-card-pop {
+  animation: card-pop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes eq-bar {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.animate-eq-1 { animation: eq-bar 0.72s ease-in-out infinite; transform-origin: bottom; }
+.animate-eq-2 { animation: eq-bar 0.54s ease-in-out 0.14s infinite; transform-origin: bottom; }
+.animate-eq-3 { animation: eq-bar 0.86s ease-in-out 0.28s infinite; transform-origin: bottom; }
+.animate-eq-4 { animation: eq-bar 0.62s ease-in-out 0.08s infinite; transform-origin: bottom; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dice-roll,
+  .animate-token-hop,
+  .animate-card-pop,
+  .animate-eq-1,
+  .animate-eq-2,
+  .animate-eq-3,
+  .animate-eq-4 {
+    animation: none !important;
+  }
+}
+
+/* Subtle custom scrollbars for dark emerald sidebars */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(244, 241, 232, 0.18);
+  border-radius: 999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 241, 232, 0.32);
+}
+
+/* Orientation-specific helpers */
+@media (orientation: landscape) and (max-height: 540px) {
+  .mobile-landscape-compact {
+    display: flex !important;
+    flex-direction: row !important;
+  }
+  .hide-on-short-landscape {
+    display: none !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Karadeniz Monopoly",
+  "description": "Karadeniz Bölgesi'nde geçen online çok oyunculu Monopoly oyunu; canlı Karadeniz radyosu, sözlü ve sesli türküler, komik espriler ve telefonda dikey/yatay tam ekran desteği.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

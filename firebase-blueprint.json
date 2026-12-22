@@ -1,0 +1,298 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public player profile with Hamsi Altını wallet, cumulative profit/loss, wins, losses, and XP level (no PII email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["player", "admin"] },
+        "balance": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "totalLost": { "type": "number" },
+        "netProfit": { "type": "number" },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "lastDailyBonusAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "balance", "totalEarned", "totalLost", "netProfit", "wins", "losses", "gamesPlayed", "xp", "level", "lastDailyBonusAt", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII isolated strictly to the account owner and verified admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "MatchLedger": {
+      "title": "MatchLedger",
+      "description": "Per-user earnings/loss transaction ledger for matches, daily bonuses, and admin gifts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameType": { "type": "string", "enum": ["monopoly", "tavla", "okey", "okey101", "dama", "satranc", "adamasmaca", "xox", "bulmaca", "cizbil", "uno", "bingo", "kelimeoyunu", "spaceteam", "kelimelik", "king", "tabu", "yahtzee", "amongus", "yugioh", "ticaret", "bonus", "gift"] },
+        "result": { "type": "string", "enum": ["win", "loss", "draw", "bonus", "gift"] },
+        "delta": { "type": "number" },
+        "stake": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "note": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "gameType", "result", "delta", "stake", "balanceAfter", "note", "createdAt"]
+    },
+    "AdminGift": {
+      "title": "AdminGift",
+      "description": "Gift created by the verified admin for all players or a specific user.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "senderName", "targetUid", "amount", "title", "message", "createdAt"]
+    },
+    "ClaimedGift": {
+      "title": "ClaimedGift",
+      "description": "Tracks claimed admin gifts per user to avoid double claiming.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "giftId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "giftId", "amount", "claimedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Persistent lounge chat message visible in the Sohbet Odası.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isAdmin": { "type": "boolean" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "kind": { "type": "string", "enum": ["chat", "announcement", "gift_alert"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "isAdmin", "text", "kind", "createdAt"]
+    },
+    "TicaretRanking": {
+      "title": "TicaretRanking",
+      "description": "Public Gerçek Hayat Ticaret Simülatörü leaderboard row (no PII email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "isAdmin": { "type": "boolean" },
+        "netWorth": { "type": "number" },
+        "cash": { "type": "number" },
+        "bankDeposit": { "type": "number" },
+        "loan": { "type": "number" },
+        "day": { "type": "number" },
+        "propsCount": { "type": "number" },
+        "carsCount": { "type": "number" },
+        "totalProfit": { "type": "number" },
+        "dailyRent": { "type": "number" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "title": { "type": "string", "maxLength": 40 },
+        "companyName": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "isAdmin", "netWorth", "cash", "bankDeposit", "loan", "day", "propsCount", "carsCount", "totalProfit", "dailyRent", "updatedAt"]
+    },
+    "TicaretSave": {
+      "title": "TicaretSave",
+      "description": "Owner-scoped full cloud save for Gerçek Hayat Ticaret Simülatörü.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "day": { "type": "number" },
+        "cash": { "type": "number" },
+        "bankDeposit": { "type": "number" },
+        "loan": { "type": "number" },
+        "energy": { "type": "number" },
+        "news": { "type": "string", "maxLength": 240 },
+        "props": { "type": "array" },
+        "cars": { "type": "array" },
+        "inventory": { "type": "object" },
+        "propPrices": { "type": "object" },
+        "carPrices": { "type": "object" },
+        "comPrices": { "type": "object" },
+        "comPrev": { "type": "object" },
+        "totalProfit": { "type": "number" },
+        "xp": { "type": "number" },
+        "companyName": { "type": "string", "maxLength": 50 },
+        "jobId": { "type": "string", "maxLength": 32 },
+        "shiftsDone": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "day", "cash", "bankDeposit", "loan", "energy", "news", "props", "cars", "inventory", "propPrices", "carPrices", "comPrices", "comPrev", "totalProfit", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Player-founded company in Ticaret Simülatörü that can hire registered players as workers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "level": { "type": "number" },
+        "workerIds": { "type": "array" },
+        "workerCount": { "type": "number" },
+        "dailyRevenue": { "type": "number" },
+        "dailySalary": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "name", "sector", "level", "workerIds", "workerCount", "dailyRevenue", "dailySalary", "createdAt", "updatedAt"]
+    },
+    "CompanyWorker": {
+      "title": "CompanyWorker",
+      "description": "A registered player employed as a worker inside a player-founded company.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "dailySalary": { "type": "number" },
+        "dailyOutput": { "type": "number" },
+        "hiredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "ownerId", "workerUid", "workerName", "roleTitle", "dailySalary", "dailyOutput", "hiredAt"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Second-hand marketplace listing for cars and properties in Ticaret Simülatörü.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "itemType": { "type": "string", "enum": ["car", "property"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "brandOrDistrict": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "condition": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "itemLevel": { "type": "number" },
+        "maintained": { "type": "boolean" },
+        "askPrice": { "type": "number" },
+        "note": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["open", "sold", "cancelled"] },
+        "buyerId": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 40 },
+        "soldPrice": { "type": "number" },
+        "sellerClaimed": { "type": "boolean" },
+        "buyerClaimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "sellerName", "itemType", "itemId", "itemName", "brandOrDistrict", "condition", "itemLevel", "maintained", "askPrice", "note", "status", "createdAt", "updatedAt"]
+    },
+    "DmThread": {
+      "title": "DmThread",
+      "description": "Private 1-to-1 chat and bargaining thread between two players.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastText": { "type": "string", "maxLength": 200 },
+        "lastSenderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantNames", "lastText", "lastSenderId", "updatedAt"]
+    },
+    "DmMessage": {
+      "title": "DmMessage",
+      "description": "Message or price negotiation offer inside a private DM thread.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "participantIds": { "type": "array" },
+        "kind": { "type": "string", "enum": ["text", "offer", "system"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "listingId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 80 },
+        "itemType": { "type": "string", "enum": ["car", "property"] },
+        "offerPrice": { "type": "number" },
+        "offerStatus": { "type": "string", "enum": ["pending", "accepted", "rejected", "countered"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "participantIds", "kind", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public player profile, wallet balance, stats, and leaderboard data."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated PII document storing email address strictly for owner/admin."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchLedger" },
+      "description": "User-scoped match earnings/loss ledger."
+    },
+    "/users/{userId}/claimed_gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/ClaimedGift" },
+      "description": "Gifts claimed by the user."
+    },
+    "/gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/AdminGift" },
+      "description": "Admin-issued gifts targeted to all players or a specific player UID."
+    },
+    "/chat_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Global lounge chat room messages."
+    },
+    "/ticaret_rankings/{userId}": {
+      "schema": { "$ref": "#/entities/TicaretRanking" },
+      "description": "Public player rankings for Gerçek Hayat Ticaret Simülatörü (no PII)."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/TicaretSave" },
+      "description": "Owner-only cloud save document for Gerçek Hayat Ticaret Simülatörü."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Player-founded companies with worker roster IDs and revenue totals."
+    },
+    "/companies/{companyId}/workers/{workerUid}": {
+      "schema": { "$ref": "#/entities/CompanyWorker" },
+      "description": "Players hired as workers in a company."
+    },
+    "/market_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Second-hand car and property listings posted by players."
+    },
+    "/dm_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DmThread" },
+      "description": "Private 1-to-1 chat and bargaining threads between players."
+    },
+    "/dm_threads/{threadId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DmMessage" },
+      "description": "Messages and price offers inside a private player DM thread."
+    }
+  }
+}
