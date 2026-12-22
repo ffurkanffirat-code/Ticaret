@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { formatTL } from '../../../shared/rules';
+import { formatHMS, getLocalDateKey, msUntilMidnight } from '../../utils/realClock';
 import { WalletProfile } from '../../services/economy';
 import {
   CompanyDoc,
@@ -66,7 +67,8 @@ interface Props {
   profile?: WalletProfile;
   isAdmin: boolean;
   cash: number;
-  day: number;
+  nowMs: number;
+  dayKey: string;
   allPlayers: WalletProfile[];
   onSpendCash: (amount: number) => void;
   onGainCash: (amount: number) => void;
@@ -79,7 +81,8 @@ export function TicaretCompanyTab({
   profile,
   isAdmin,
   cash,
-  day,
+  nowMs,
+  dayKey,
   allPlayers,
   onSpendCash,
   onGainCash,
@@ -87,27 +90,30 @@ export function TicaretCompanyTab({
   onCompanyNameChange,
   onFlash,
 }: Props) {
-  const claimKey = `ticaret_company_claims_${profile?.uid || 'guest'}`;
-  const [profitClaimedDay, setProfitClaimedDay] = useState<number>(() => {
+  const claimKey = `ticaret_company_claims_v2_${profile?.uid || 'guest'}`;
+  const todayKey = dayKey || getLocalDateKey(nowMs);
+  const untilMidnightStr = formatHMS(msUntilMidnight(nowMs));
+
+  const [profitClaimedKey, setProfitClaimedKey] = useState<string>(() => {
     try {
-      const parsed = JSON.parse(localStorage.getItem(claimKey) || '{}') as { profitDay?: number };
-      return Number(parsed.profitDay ?? 0);
+      const parsed = JSON.parse(localStorage.getItem(claimKey) || '{}') as { profitKey?: string };
+      return String(parsed.profitKey ?? '');
     } catch {
-      return 0;
+      return '';
     }
   });
-  const [wageClaimedDays, setWageClaimedDays] = useState<Record<string, number>>(() => {
+  const [wageClaimedKeys, setWageClaimedKeys] = useState<Record<string, string>>(() => {
     try {
-      const parsed = JSON.parse(localStorage.getItem(claimKey) || '{}') as { wages?: Record<string, number> };
+      const parsed = JSON.parse(localStorage.getItem(claimKey) || '{}') as { wages?: Record<string, string> };
       return parsed.wages && typeof parsed.wages === 'object' ? parsed.wages : {};
     } catch {
       return {};
     }
   });
 
-  const persistClaims = (nextProfitDay: number, nextWages: Record<string, number>) => {
+  const persistClaims = (nextProfitKey: string, nextWages: Record<string, string>) => {
     try {
-      localStorage.setItem(claimKey, JSON.stringify({ profitDay: nextProfitDay, wages: nextWages }));
+      localStorage.setItem(claimKey, JSON.stringify({ profitKey: nextProfitKey, wages: nextWages }));
     } catch {
       // ignore storage errors
     }
@@ -273,10 +279,12 @@ export function TicaretCompanyTab({
     void loadAll();
   };
 
+  const profitClaimedToday = profitClaimedKey === todayKey;
+
   const handleCollectProfit = () => {
     if (!myCompany) return;
-    if (profitClaimedDay >= day) {
-      onFlash(`Gün ${day} şirket kârı zaten toplandı! Yeni Gün’e geçerek tekrar topla.`);
+    if (profitClaimedToday) {
+      onFlash(`Bugünkü şirket kârı toplandı! Yeni ödeme ${untilMidnightStr} sonra (00:00).`);
       return;
     }
     const net = Math.max(0, myCompany.dailyRevenue - myCompany.dailySalary);
@@ -284,22 +292,22 @@ export function TicaretCompanyTab({
       onFlash('Şu an toplanacak net kâr yok.');
       return;
     }
-    setProfitClaimedDay(day);
-    persistClaims(day, wageClaimedDays);
+    setProfitClaimedKey(todayKey);
+    persistClaims(todayKey, wageClaimedKeys);
     onGainCash(net);
     onGainXp(40, 'Şirket hasılatı toplandı!');
     onFlash(`${myCompany.name}: +${formatTL(net)} net şirket kârı kasana aktarıldı!`);
   };
 
   const handleCollectWage = (c: CompanyDoc) => {
-    if ((wageClaimedDays[c.id] ?? 0) >= day) {
-      onFlash(`${c.name} Gün ${day} maaşını zaten aldın! Yeni Gün’e geç.`);
+    if (wageClaimedKeys[c.id] === todayKey) {
+      onFlash(`${c.name} bugünkü maaşını aldın! Yeni maaş ${untilMidnightStr} sonra (00:00).`);
       return;
     }
     const avgWage = c.workerCount > 0 ? Math.max(8000, Math.round(c.dailySalary / c.workerCount)) : 8000;
-    const nextWages = { ...wageClaimedDays, [c.id]: day };
-    setWageClaimedDays(nextWages);
-    persistClaims(profitClaimedDay, nextWages);
+    const nextWages = { ...wageClaimedKeys, [c.id]: todayKey };
+    setWageClaimedKeys(nextWages);
+    persistClaims(profitClaimedKey, nextWages);
     onGainCash(avgWage);
     onGainXp(30, `${c.name} maaşı alındı!`);
     onFlash(`${c.name} şirketinden +${formatTL(avgWage)} maaş aldın!`);
@@ -414,11 +422,11 @@ export function TicaretCompanyTab({
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                disabled={profitClaimedDay >= day}
+                disabled={profitClaimedToday}
                 onClick={handleCollectProfit}
-                className="h-9 px-3 rounded-lg bg-[#10b981] hover:bg-[#34d399] disabled:opacity-45 disabled:cursor-not-allowed text-[#022c22] text-xs font-extrabold cursor-pointer flex items-center gap-1"
+                className="h-9 px-3 rounded-lg bg-[#10b981] hover:bg-[#34d399] disabled:opacity-50 disabled:cursor-not-allowed text-[#022c22] text-xs font-extrabold cursor-pointer flex items-center gap-1 tabular-nums"
               >
-                <Coins className="w-3.5 h-3.5" /> {profitClaimedDay >= day ? 'Bugün Toplandı' : 'Kâr Topla'}
+                <Coins className="w-3.5 h-3.5" /> {profitClaimedToday ? `Sonraki: ${untilMidnightStr}` : 'Günlük Kâr Topla'}
               </button>
               <button
                 type="button"
@@ -588,11 +596,11 @@ export function TicaretCompanyTab({
                 <div className="flex gap-1 shrink-0">
                   <button
                     type="button"
-                    disabled={(wageClaimedDays[c.id] ?? 0) >= day}
+                    disabled={wageClaimedKeys[c.id] === todayKey}
                     onClick={() => handleCollectWage(c)}
-                    className="h-7 px-2 rounded bg-[#10b981] disabled:opacity-45 disabled:cursor-not-allowed text-[#022c22] text-[10px] font-extrabold cursor-pointer"
+                    className="h-7 px-2 rounded bg-[#10b981] disabled:opacity-45 disabled:cursor-not-allowed text-[#022c22] text-[10px] font-extrabold cursor-pointer tabular-nums"
                   >
-                    {(wageClaimedDays[c.id] ?? 0) >= day ? 'Alındı' : 'Maaş Al'}
+                    {wageClaimedKeys[c.id] === todayKey ? untilMidnightStr : 'Maaş Al'}
                   </button>
                   <button
                     type="button"

@@ -1,16 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
   Car,
   CheckCircle2,
+  Clock,
   Code2,
+  Crown,
   HardHat,
   Home,
   Lock,
   Stethoscope,
   Truck,
+  X,
 } from 'lucide-react';
 import { formatTL } from '../../../shared/rules';
+import { TicaretActiveShift } from '../../services/ticaretCloud';
+import {
+  ENERGY_MAX,
+  ENERGY_REGEN_MS,
+  formatDurationLabel,
+  formatHMS,
+  formatShortTime,
+  HOUR_MS,
+} from '../../utils/realClock';
 
 export interface ProfessionTask {
   id: string;
@@ -19,6 +30,7 @@ export interface ProfessionTask {
   pay: number;
   xp: number;
   energyCost: number;
+  /** Gerçek hayat süresi (ms) — ör. 1 saat, 4 saat, 8 saat, 24 saat */
   durationMs: number;
 }
 
@@ -39,11 +51,11 @@ export const PROFESSIONS: ProfessionDef[] = [
     minLevel: 1,
     accent: 'text-sky-300 border-sky-400/40',
     Icon: Car,
-    summary: 'Tofaş, TOGG ve lüks araçların bakım, ekspertiz ve alım-satım işleri.',
+    summary: 'Gerçek araçların bakım, ekspertiz ve alım-satım vardiyaları.',
     tasks: [
-      { id: 'g1', name: 'Detaylı Yıkama & Pasta Cila', desc: 'Galerideki Tofaş ve binek araçları satışa hazırla.', pay: 14000, xp: 25, energyCost: 1, durationMs: 1100 },
-      { id: 'g2', name: 'TOGG & 2. El Ekspertiz Raporu', desc: 'Boya, motor ve batarya testi yapıp rapor teslim et.', pay: 24000, xp: 40, energyCost: 1, durationMs: 1500 },
-      { id: 'g3', name: 'VIP Filo Satış Kapanışı', desc: 'Şirketlere toplu araç satışı ve devir işlemi yap.', pay: 38000, xp: 60, energyCost: 1, durationMs: 1800 },
+      { id: 'g1', name: 'Detaylı Yıkama & Pasta Cila', desc: 'Galerideki binek araçları satışa hazırla.', pay: 22000, xp: 40, energyCost: 1, durationMs: 1 * HOUR_MS },
+      { id: 'g2', name: 'TOGG & 2. El Ekspertiz Raporu', desc: 'Boya, motor ve batarya testi yapıp rapor teslim et.', pay: 56000, xp: 85, energyCost: 1, durationMs: 4 * HOUR_MS },
+      { id: 'g3', name: 'VIP Filo Satış Kapanışı', desc: 'Şirketlere toplu araç satışı ve devir işlemi yap.', pay: 115000, xp: 150, energyCost: 1, durationMs: 8 * HOUR_MS },
     ],
   },
   {
@@ -54,9 +66,9 @@ export const PROFESSIONS: ProfessionDef[] = [
     Icon: Home,
     summary: 'Daire, yayla evi, villa ve dükkan kiralama ile tapu komisyon işleri.',
     tasks: [
-      { id: 'e1', name: 'Kiralık Daire Gösterimi', desc: 'Müşteriye Samsun & Trabzon dairelerini gezdir.', pay: 16000, xp: 28, energyCost: 1, durationMs: 1200 },
-      { id: 'e2', name: 'Arsa & Villa Tapu Devri', desc: 'Tapu dairesinde satış ve ekspertiz sözleşmesi imzala.', pay: 29000, xp: 45, energyCost: 1, durationMs: 1500 },
-      { id: 'e3', name: 'Butik Otel Yatırım Danışmanlığı', desc: 'Yatırımcıyı Ayder yayla otel projesine bağla.', pay: 46000, xp: 70, energyCost: 1, durationMs: 1900 },
+      { id: 'e1', name: 'Kiralık Daire Gösterimi', desc: 'Müşteriye Samsun & Trabzon dairelerini gezdir.', pay: 38000, xp: 60, energyCost: 1, durationMs: 2 * HOUR_MS },
+      { id: 'e2', name: 'Arsa & Villa Tapu Devri', desc: 'Tapu dairesinde satış ve ekspertiz sözleşmesi imzala.', pay: 95000, xp: 125, energyCost: 1, durationMs: 6 * HOUR_MS },
+      { id: 'e3', name: 'Butik Otel Yatırım Danışmanlığı', desc: 'Yatırımcıyı Ayder yayla otel projesine bağla.', pay: 185000, xp: 220, energyCost: 1, durationMs: 12 * HOUR_MS },
     ],
   },
   {
@@ -65,11 +77,11 @@ export const PROFESSIONS: ProfessionDef[] = [
     minLevel: 2,
     accent: 'text-amber-300 border-amber-400/40',
     Icon: Truck,
-    summary: 'Karadeniz çay, fındık ve otomobil taşıma seferleri.',
+    summary: 'Karadeniz çay, fındık ve otomobil taşıma uzun yol seferleri.',
     tasks: [
-      { id: 's1', name: 'Rize – Trabzon Çay Sevkiyatı', desc: 'Taze çay kasalarını depolara güvenle ulaştır.', pay: 26000, xp: 42, energyCost: 1, durationMs: 1400 },
-      { id: 's2', name: 'İstanbul Oto Taşıyıcı Seferi', desc: 'Yeni araçları bayilere çekiciyle teslim et.', pay: 42000, xp: 65, energyCost: 1, durationMs: 1700 },
-      { id: 's3', name: 'Avrupa İhracat Konvoyu', desc: 'Fındık ve sanayi yükünü sınır kapısından geçir.', pay: 68000, xp: 90, energyCost: 2, durationMs: 2100 },
+      { id: 's1', name: 'Rize – Trabzon Çay Sevkiyatı', desc: 'Taze çay kasalarını depolara güvenle ulaştır.', pay: 58000, xp: 85, energyCost: 1, durationMs: 3 * HOUR_MS },
+      { id: 's2', name: 'İstanbul Oto Taşıyıcı Seferi', desc: 'Yeni araçları bayilere çekiciyle teslim et.', pay: 145000, xp: 175, energyCost: 1, durationMs: 8 * HOUR_MS },
+      { id: 's3', name: 'Avrupa İhracat Konvoyu', desc: 'Fındık ve sanayi yükünü sınır kapısından geçir.', pay: 295000, xp: 310, energyCost: 2, durationMs: 16 * HOUR_MS },
     ],
   },
   {
@@ -78,11 +90,11 @@ export const PROFESSIONS: ProfessionDef[] = [
     minLevel: 3,
     accent: 'text-violet-300 border-violet-400/40',
     Icon: Code2,
-    summary: 'Web siteleri, mobil ticaret uygulamaları ve sunucu sistemleri.',
+    summary: 'Web siteleri, mobil ticaret uygulamaları ve 24 saatlik sunucu teslimleri.',
     tasks: [
-      { id: 'y1', name: 'Kurumsal Firma Web Sitesi', desc: 'Yerel işletmeye hızlı ve mobil uyumlu site teslim et.', pay: 36000, xp: 55, energyCost: 1, durationMs: 1400 },
-      { id: 'y2', name: 'E-Ticaret & Mobil Uygulama', desc: 'Ödeme ve stok takip modüllerini devreye al.', pay: 58000, xp: 80, energyCost: 1, durationMs: 1800 },
-      { id: 'y3', name: 'Banka & Bulut Mimarisi', desc: 'Büyük ölçekli sistem güvenliği ve hız optimizasyonu.', pay: 92000, xp: 115, energyCost: 2, durationMs: 2200 },
+      { id: 'y1', name: 'Kurumsal Firma Web Sitesi', desc: 'Yerel işletmeye hızlı ve mobil uyumlu site teslim et.', pay: 85000, xp: 115, energyCost: 1, durationMs: 4 * HOUR_MS },
+      { id: 'y2', name: 'E-Ticaret & Mobil Uygulama', desc: 'Ödeme ve stok takip modüllerini devreye al.', pay: 175000, xp: 210, energyCost: 1, durationMs: 8 * HOUR_MS },
+      { id: 'y3', name: 'Banka & Bulut Mimarisi', desc: 'Büyük ölçekli sistem güvenliği ve hız optimizasyonu.', pay: 460000, xp: 450, energyCost: 2, durationMs: 24 * HOUR_MS },
     ],
   },
   {
@@ -91,11 +103,11 @@ export const PROFESSIONS: ProfessionDef[] = [
     minLevel: 5,
     accent: 'text-orange-300 border-orange-400/40',
     Icon: HardHat,
-    summary: 'Tadilat, villa proje çizimi ve rezidans şantiye teslimleri.',
+    summary: 'Tadilat, villa proje çizimi ve 24 saatlik şantiye teslimleri.',
     tasks: [
-      { id: 'm1', name: 'Daire Tadilat & Dekorasyon', desc: 'Anahtar teslim iç mimari yenileme projesi.', pay: 52000, xp: 75, energyCost: 1, durationMs: 1500 },
-      { id: 'm2', name: 'Sahil Villa Proje & Ruhsat', desc: 'Havuzlu müstakil villa çizimini tamamla.', pay: 84000, xp: 105, energyCost: 1, durationMs: 1900 },
-      { id: 'm3', name: 'Rezidans Katı Şantiye Teslimi', desc: 'Boğaz manzaralı rezidans bloğunu teslim et.', pay: 135000, xp: 150, energyCost: 2, durationMs: 2300 },
+      { id: 'm1', name: 'Daire Tadilat & Dekorasyon', desc: 'Anahtar teslim iç mimari yenileme projesi.', pay: 155000, xp: 185, energyCost: 1, durationMs: 6 * HOUR_MS },
+      { id: 'm2', name: 'Sahil Villa Proje & Ruhsat', desc: 'Havuzlu müstakil villa çizimini tamamla.', pay: 320000, xp: 340, energyCost: 1, durationMs: 12 * HOUR_MS },
+      { id: 'm3', name: 'Rezidans Katı Şantiye Teslimi', desc: 'Boğaz manzaralı rezidans bloğunu teslim et.', pay: 680000, xp: 620, energyCost: 2, durationMs: 24 * HOUR_MS },
     ],
   },
   {
@@ -104,89 +116,167 @@ export const PROFESSIONS: ProfessionDef[] = [
     minLevel: 7,
     accent: 'text-rose-300 border-rose-400/40',
     Icon: Stethoscope,
-    summary: 'Poliklinik muayenesi, özel hastane nöbeti ve cerrahi operasyonlar.',
+    summary: 'Poliklinik muayenesi, 12 saatlik hastane nöbeti ve 24 saatlik icap vardiyası.',
     tasks: [
-      { id: 'd1', name: 'Özel Klinik Muayene Günü', desc: 'Günlük hasta kontrollerini ve tetkiklerini yap.', pay: 74000, xp: 95, energyCost: 1, durationMs: 1500 },
-      { id: 'd2', name: 'Hastane Gece Nöbeti', desc: 'Acil servis ve yoğun bakım sorumluluğu.', pay: 118000, xp: 130, energyCost: 1, durationMs: 1900 },
-      { id: 'd3', name: 'Profesör Konsültasyon & Ameliyat', desc: 'Kritik operasyonu başarıyla gerçekleştir.', pay: 185000, xp: 190, energyCost: 2, durationMs: 2300 },
+      { id: 'd1', name: 'Özel Klinik Muayene Vardiyası', desc: 'Hasta kontrollerini ve tetkiklerini gerçekleştir.', pay: 140000, xp: 170, energyCost: 1, durationMs: 4 * HOUR_MS },
+      { id: 'd2', name: '12 Saatlik Hastane Nöbeti', desc: 'Acil servis ve yoğun bakım sorumluluğu.', pay: 390000, xp: 410, energyCost: 1, durationMs: 12 * HOUR_MS },
+      { id: 'd3', name: '24 Saatlik Cerrahi İcap Nöbeti', desc: 'Kritik operasyonları ve servisi 24 saat yönet.', pay: 850000, xp: 760, energyCost: 2, durationMs: 24 * HOUR_MS },
     ],
   },
 ];
 
 interface Props {
+  nowMs: number;
   level: number;
   energy: number;
+  lastEnergyAtMs?: number;
   activeJobId: string;
+  activeShift?: TicaretActiveShift;
   shiftsDone: number;
   isAdmin: boolean;
   onSelectJob: (jobId: string) => void;
-  onCompleteTask: (task: ProfessionTask, profName: string, payout: number) => void;
+  onStartShift: (task: ProfessionTask, prof: ProfessionDef, payout: number) => void;
+  onClaimShift: () => void;
+  onCancelShift: () => void;
+  onAdminFinishShift: () => void;
   onFlash: (msg: string) => void;
 }
 
 export function TicaretCareersTab({
+  nowMs,
   level,
   energy,
+  lastEnergyAtMs,
   activeJobId,
+  activeShift,
   shiftsDone,
   isAdmin,
   onSelectJob,
-  onCompleteTask,
+  onStartShift,
+  onClaimShift,
+  onCancelShift,
+  onAdminFinishShift,
   onFlash,
 }: Props) {
-  const [workingTaskId, setWorkingTaskId] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    };
-  }, []);
-
   const currentProf =
     PROFESSIONS.find((p) => p.id === activeJobId) ?? PROFESSIONS[0];
   const levelBonusMult = 1 + Math.min(2.5, (level - 1) * 0.05);
 
-  const startTask = (task: ProfessionTask) => {
-    if (workingTaskId) return;
-    if (!isAdmin && energy < task.energyCost) {
-      onFlash(`Bu iş için ${task.energyCost} enerji gerekiyor! "Yeni Gün" ile yenile.`);
-      return;
-    }
-    setWorkingTaskId(task.id);
-    setProgress(8);
-    const start = Date.now();
-    timerRef.current = window.setInterval(() => {
-      const pct = Math.min(100, Math.round(((Date.now() - start) / task.durationMs) * 100));
-      setProgress(pct);
-      if (pct >= 100) {
-        if (timerRef.current) window.clearInterval(timerRef.current);
-        timerRef.current = null;
-        const payout = Math.round(task.pay * levelBonusMult);
-        setWorkingTaskId(null);
-        setProgress(0);
-        onCompleteTask(task, currentProf.name, payout);
-      }
-    }, 60);
-  };
+  // Energy regen countdown (1 energy per 8 real hours, full 3/3 at 00:00)
+  const nextEnergyMs =
+    energy < ENERGY_MAX && lastEnergyAtMs
+      ? Math.max(0, lastEnergyAtMs + ENERGY_REGEN_MS - nowMs)
+      : 0;
+
+  // Active shift calculations
+  const shiftRemainingMs = activeShift ? Math.max(0, activeShift.endsAtMs - nowMs) : 0;
+  const shiftReady = Boolean(activeShift && shiftRemainingMs <= 0);
+  const shiftTotalMs = activeShift ? Math.max(1000, activeShift.endsAtMs - activeShift.startedAtMs) : 1;
+  const shiftProgressPct = activeShift
+    ? Math.min(100, Math.max(0, Math.round(((nowMs - activeShift.startedAtMs) / shiftTotalMs) * 100)))
+    : 0;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3.5">
+      {/* Active Real-Time Shift Banner */}
+      {activeShift && (
+        <div
+          className={`rounded-2xl p-4 border flex flex-col gap-3 ${
+            shiftReady
+              ? 'bg-[#06382b] border-emerald-400/60'
+              : 'bg-[#072936] border-sky-400/45'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-medium text-white/70">
+                {shiftReady ? 'Vardiya Tamamlandı' : 'Devam Eden Gerçek Zamanlı Vardiya'} · {activeShift.profName}
+              </p>
+              <h3 className="font-display font-bold text-lg text-[#fde68a] mt-0.5">
+                {activeShift.taskName}
+              </h3>
+              <p className="text-[11px] font-mono text-white/70 mt-0.5 tabular-nums">
+                Başlangıç: {formatShortTime(activeShift.startedAtMs)} · Bitiş: {formatShortTime(activeShift.endsAtMs)} · Kazanç: +{formatTL(activeShift.payout)} · +{activeShift.xp} XP
+              </p>
+            </div>
+            <div className="text-right font-mono tabular-nums">
+              <p className="text-[10px] text-white/60">
+                {shiftReady ? 'Durum' : 'Kalan Gerçek Süre'}
+              </p>
+              <p className={`text-xl font-extrabold ${shiftReady ? 'text-emerald-300' : 'text-sky-200'}`}>
+                {shiftReady ? 'Hazır' : formatHMS(shiftRemainingMs)}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-black/40 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-300 ${
+                shiftReady
+                  ? 'bg-emerald-400'
+                  : 'bg-gradient-to-r from-sky-400 to-[#fde047]'
+              }`}
+              style={{ width: `${shiftProgressPct}%` }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-white/70 tabular-nums">
+              İlerleme: %{shiftProgressPct} · Sayfayı kapatsan bile saat gerçek zamanda işlemeye devam eder.
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {shiftReady ? (
+                <button
+                  type="button"
+                  onClick={onClaimShift}
+                  className="h-9 px-4 rounded-lg bg-[#10b981] hover:bg-[#34d399] text-[#022c22] text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" /> Kazancı Teslim Al (+{formatTL(activeShift.payout)})
+                </button>
+              ) : (
+                <>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={onAdminFinishShift}
+                      className="h-9 px-3 rounded-lg bg-[#ffc424] hover:bg-[#fde047] text-[#1c1300] text-xs font-extrabold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Crown className="w-3.5 h-3.5" /> Hemen Bitir
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onCancelShift}
+                    className="h-9 px-3 rounded-lg bg-white/10 hover:bg-red-600/80 border border-white/15 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <X className="w-3.5 h-3.5" /> İptal Et
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Profession Picker Grid */}
-      <div className="rounded-2xl bg-[#072936] border border-[#34d399]/35 p-3.5 flex flex-col gap-2.5">
+      <div className="rounded-2xl bg-[#072936] border border-white/12 p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-display font-bold text-base text-[#fde68a] flex items-center gap-1.5">
-              <Briefcase className="w-4 h-4 text-[#fbbf24]" /> Mesleğini Seç
+            <h3 className="font-display font-bold text-base text-white flex items-center gap-1.5">
+              <Briefcase className="w-4 h-4 text-[#fde047]" /> Meslekler &amp; Gerçek Zamanlı Vardiyalar
             </h3>
-            <p className="text-[11px] text-[#a7f3d0]">
-              Aktif meslek: <strong className="text-white">{currentProf.name}</strong> · Tamamlanan iş: {shiftsDone} · Seviye bonusu: +%{Math.round((levelBonusMult - 1) * 100)}
+            <p className="text-[11px] text-white/70 mt-0.5 tabular-nums">
+              Aktif: <strong className="text-white">{currentProf.name}</strong> · Tamamlanan: {shiftsDone} · Seviye bonusu: +%{Math.round((levelBonusMult - 1) * 100)}
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-black/40 border border-white/15 text-[11px] font-mono font-bold text-[#fde047]">
-            Enerji: {energy}/3
-          </span>
+          <div className="text-right text-[11px] font-mono tabular-nums">
+            <p className="font-bold text-[#fde047]">Enerji: {energy}/{ENERGY_MAX}</p>
+            <p className="text-[10px] text-white/60">
+              {energy >= ENERGY_MAX
+                ? '00:00’da yenilenir'
+                : `+1 enerji: ${formatHMS(nextEnergyMs)}`}
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -198,15 +288,15 @@ export function TicaretCareersTab({
               <button
                 key={prof.id}
                 type="button"
-                disabled={!unlocked || Boolean(workingTaskId)}
+                disabled={!unlocked}
                 onClick={() => {
                   onSelectJob(prof.id);
-                  onFlash(`Mesleğin değiştirildi: ${prof.name}!`);
+                  onFlash(`Mesleğin değiştirildi: ${prof.name}`);
                 }}
-                className={`rounded-xl p-3 text-left border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex flex-col gap-1 ${
+                className={`rounded-xl p-3 text-left border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex flex-col gap-1 ${
                   active
-                    ? 'bg-[#0f4c5c] border-[#fde047] shadow-md'
-                    : 'bg-[#041822] border-white/15 hover:border-white/35'
+                    ? 'bg-[#0f4c5c] border-[#fde047]/80'
+                    : 'bg-[#041822] border-white/12 hover:border-white/30'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -217,12 +307,12 @@ export function TicaretCareersTab({
                   {active ? (
                     <CheckCircle2 className="w-4 h-4 text-[#fde047] shrink-0" />
                   ) : !unlocked ? (
-                    <span className="text-[9.5px] font-mono text-white/70 flex items-center gap-0.5 shrink-0">
+                    <span className="text-[10px] font-mono text-white/65 flex items-center gap-0.5 shrink-0">
                       <Lock className="w-3 h-3" /> Sv.{prof.minLevel}
                     </span>
                   ) : null}
                 </div>
-                <p className="text-[10.5px] text-white/75 leading-snug">{prof.summary}</p>
+                <p className="text-[11px] text-white/70 leading-snug">{prof.summary}</p>
               </button>
             );
           })}
@@ -230,53 +320,59 @@ export function TicaretCareersTab({
       </div>
 
       {/* Tasks for Selected Profession */}
-      <div className="rounded-2xl bg-[#072936] border border-[#fbbf24]/40 p-3.5 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
+      <div className="rounded-2xl bg-[#072936] border border-white/12 p-4 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="font-display font-bold text-base text-white">
-            {currentProf.name} — Meslek İşleri
+            {currentProf.name} — İş İlanları
           </h4>
-          <span className="text-[10.5px] text-[#a7f3d0]">İşini seçip çalışarak para &amp; XP kazan!</span>
+          <span className="text-[11px] text-white/65">
+            Tüm iş süreleri gerçek saat ile akar · 1 oyun günü = 24 gerçek saat
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {currentProf.tasks.map((task) => {
-            const isWorking = workingTaskId === task.id;
+            const isThisShift = activeShift?.taskId === task.id;
             const payout = Math.round(task.pay * levelBonusMult);
+            const expectedEnd = formatShortTime(nowMs + task.durationMs);
+            const canStart = !activeShift && (isAdmin || energy >= task.energyCost);
             return (
               <div
                 key={task.id}
-                className="rounded-xl bg-[#041822] border border-white/15 p-3 flex flex-col justify-between gap-2.5"
+                className={`rounded-xl bg-[#041822] border p-3.5 flex flex-col justify-between gap-3 ${
+                  isThisShift ? 'border-sky-400/70' : 'border-white/12'
+                }`}
               >
                 <div>
-                  <p className="font-display font-bold text-sm text-[#fde68a]">{task.name}</p>
+                  <p className="text-[10.5px] font-mono text-sky-300 flex items-center gap-1 tabular-nums">
+                    <Clock className="w-3.5 h-3.5" />
+                    Süre: {formatDurationLabel(task.durationMs)} · Bitiş: {expectedEnd}
+                  </p>
+                  <p className="font-display font-bold text-sm text-[#fde68a] mt-1">{task.name}</p>
                   <p className="text-[11px] text-white/75 mt-1 leading-snug">{task.desc}</p>
-                  <div className="flex flex-wrap items-center gap-2 mt-2 text-[10.5px] font-mono">
-                    <span className="text-[#4ade80] font-bold">+{formatTL(payout)}</span>
-                    <span className="text-sky-300">+{task.xp} XP</span>
-                    <span className="text-amber-200">⚡ {task.energyCost} Enerji</span>
-                  </div>
+                  <p className="text-[11px] font-mono text-white/80 mt-2.5 tabular-nums">
+                    <span className="text-[#4ade80] font-bold">+{formatTL(payout)}</span> ·{' '}
+                    <span className="text-sky-300">+{task.xp} XP</span> ·{' '}
+                    <span className="text-amber-200">{task.energyCost} Enerji</span>
+                  </p>
                 </div>
 
-                {isWorking ? (
-                  <div className="flex flex-col gap-1">
-                    <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#10b981] to-[#fde047] transition-all duration-75"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    <p className="text-[10px] font-mono text-[#6ee7b7] text-center">
-                      Çalışılıyor... %{progress}
-                    </p>
-                  </div>
+                {isThisShift ? (
+                  <p className="h-9 rounded-lg bg-sky-950/60 border border-sky-400/40 text-sky-200 text-[11px] font-mono font-bold flex items-center justify-center tabular-nums">
+                    {shiftReady ? 'Tamamlandı — Yukarıdan Teslim Al' : `Kalan: ${formatHMS(shiftRemainingMs)}`}
+                  </p>
                 ) : (
                   <button
                     type="button"
-                    disabled={Boolean(workingTaskId) || (!isAdmin && energy < task.energyCost)}
-                    onClick={() => startTask(task)}
-                    className="h-9 rounded-lg bg-[#10b981] hover:bg-[#34d399] disabled:opacity-40 text-[#022c22] text-xs font-extrabold cursor-pointer"
+                    disabled={!canStart}
+                    onClick={() => onStartShift(task, currentProf, payout)}
+                    className="h-9 rounded-lg bg-[#10b981] hover:bg-[#34d399] disabled:opacity-40 disabled:cursor-not-allowed text-[#022c22] text-xs font-extrabold cursor-pointer transition-colors"
                   >
-                    Bu İşte Çalış
+                    {activeShift
+                      ? 'Aktif Vardiya Var'
+                      : !isAdmin && energy < task.energyCost
+                      ? 'Yetersiz Enerji'
+                      : `Vardiyayı Başlat (${formatDurationLabel(task.durationMs)})`}
                   </button>
                 )}
               </div>

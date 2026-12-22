@@ -5,6 +5,8 @@ import {
   Briefcase,
   Building2,
   Car,
+  CheckCircle2,
+  Clock,
   Cloud,
   CloudCheck,
   Crown,
@@ -26,6 +28,7 @@ import {
   TrendingDown,
   TrendingUp,
   Trophy,
+  Wrench,
 } from 'lucide-react';
 import { formatTL } from '../../../shared/rules';
 import { karadenizAudio } from '../../audio/karadenizAudio';
@@ -48,6 +51,7 @@ import {
   fetchTicaretLeaderboard,
   loadTicaretSaveFromCloud,
   saveTicaretStateToCloud,
+  TicaretActiveShift,
   ticaretLevelInfo,
   ticaretXpForLevel,
   TicaretOwnedCar,
@@ -55,8 +59,26 @@ import {
   TicaretRankingEntry,
   TicaretSaveData,
 } from '../../services/ticaretCloud';
+import {
+  DAY_MS,
+  daysBetweenKeys,
+  ENERGY_MAX,
+  ENERGY_REGEN_MS,
+  formatClockTime,
+  formatDurationLabel,
+  formatHMS,
+  formatTurkishDate,
+  getComWindowKey,
+  getDayPeriod,
+  getLocalDateKey,
+  HOUR_MS,
+  msSinceMidnight,
+  msUntilMidnight,
+  msUntilNextComWindow,
+  seededFluctuate,
+} from '../../utils/realClock';
 import { TicaretAssetImage, TicaretBrandMark } from './TicaretAssetImage';
-import { ProfessionTask, TicaretCareersTab } from './TicaretCareersTab';
+import { ProfessionDef, ProfessionTask, TicaretCareersTab } from './TicaretCareersTab';
 import { TicaretCompanyTab } from './TicaretCompanyTab';
 import { TicaretDmTab } from './TicaretDmTab';
 import { TicaretMarketTab } from './TicaretMarketTab';
@@ -66,75 +88,277 @@ type TabId = 'emlak' | 'galeri' | 'ikinciel' | 'mesajlar' | 'meslek' | 'sirket' 
 type SortMode = 'default' | 'price_asc' | 'price_desc' | 'deal' | 'rent_desc';
 
 const SAVE_KEY = 'kok_ticaret_sim_v1';
+const PROP_UPGRADE_LV2_MS = 12 * HOUR_MS; // Ev yenileme: 12 gerçek saat
+const PROP_UPGRADE_LV3_MS = 24 * HOUR_MS; // Otel / Konak inşaat: 24 gerçek saat
+const CAR_SERVICE_MS = 2 * HOUR_MS; // Araç bakım & ekspertiz: 2 gerçek saat
 
 const NEWS_EVENTS = [
-  'Turizm sezonu açıldı! Emlak ve yayla evi fiyatları yükseldi!',
-  'Oto galeride dev kampanya: Tofaş, TOGG, BMW, Mercedes ve Volvo hızla el değiştiriyor!',
-  'Altın ve çay talebi arttı, ticaret pazarı hareketlendi!',
-  'Kısa süreli piyasa düzeltmesi: alım fırsatı doğdu!',
-  'Karadeniz fındık rekoltesi açıklandı, tüccarlar alıma geçti!',
-  'Elektrikli araç teşviki geldi: TOGG ve Tesla modellerine ilgi arttı!',
+  'Turizm sezonu açıldı: Karadeniz yayla evi ve sahil mülklerinde talep yükseldi.',
+  'Oto galeride hareketli gün: Tofaş, TOGG, BMW, Mercedes ve Volvo piyasası canlı.',
+  'Çay, fındık ve altın piyasaları her 4 gerçek saatte bir güncelleniyor.',
+  'Gerçek zamanlı vardiya sistemi aktif: işini başlat, kapatsan da saat işlemeye devam etsin.',
+  'Elektrikli araç talebi arttı: TOGG T10X ve Tesla Model Y ilanları yakından izleniyor.',
+  'Her gece 00:00’da kira gelirleri, mevduat faizi, kredi faizi ve enerji otomatik işlenir.',
 ];
 
-function fluctuate(base: number, minR = 0.78, maxR = 1.28): number {
-  const ratio = minR + Math.random() * (maxR - minR);
-  return Math.max(100, Math.round((base * ratio) / 50) * 50);
+function dailyNewsForKey(dayKey: string): string {
+  let sum = 0;
+  for (let i = 0; i < dayKey.length; i++) sum += dayKey.charCodeAt(i);
+  return NEWS_EVENTS[sum % NEWS_EVENTS.length];
 }
 
-function makeFreshSave(): TicaretSaveData {
-  const propPrices: Record<string, number> = {};
-  PROPERTIES.forEach((p) => (propPrices[p.id] = p.basePrice));
-  const carPrices: Record<string, number> = {};
-  CARS.forEach((c) => (carPrices[c.id] = c.basePrice));
-  const comPrices: Record<string, number> = {};
-  const comPrev: Record<string, number> = {};
-  COMMODITIES.forEach((m) => {
-    comPrices[m.id] = m.basePrice;
-    comPrev[m.id] = m.basePrice;
+function buildDailyPropPrices(dayKey: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  PROPERTIES.forEach((p) => {
+    out[p.id] = seededFluctuate(p.basePrice, `prop:${dayKey}:${p.id}`, 0.84, 1.24);
   });
+  return out;
+}
+
+function buildDailyCarPrices(dayKey: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  CARS.forEach((c) => {
+    out[c.id] = seededFluctuate(c.basePrice, `car:${dayKey}:${c.id}`, 0.82, 1.22);
+  });
+  return out;
+}
+
+function buildWindowComPrices(winKey: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  COMMODITIES.forEach((m) => {
+    out[m.id] = seededFluctuate(m.basePrice, `com:${winKey}:${m.id}`, 0.72, 1.38);
+  });
+  return out;
+}
+
+function calcDailyRent(props: TicaretOwnedProperty[]): number {
+  return props.reduce((sum, op) => {
+    const def = findPropertyById(op.id);
+    if (!def) return sum;
+    const mult = op.level === 3 ? 2.6 : op.level === 2 ? 1.6 : 1;
+    return sum + Math.round(def.baseRent * mult);
+  }, 0);
+}
+
+function makeFreshSave(nowMs: number = Date.now()): TicaretSaveData {
+  const dayKey = getLocalDateKey(nowMs);
+  const winKey = getComWindowKey(nowMs);
+  const comPrices = buildWindowComPrices(winKey);
   return {
     day: 1,
     cash: 85000,
     bankDeposit: 0,
     loan: 0,
-    energy: 3,
-    news: 'Piyasa pahalı ve rekabetçi! Mesleğini seçip çalış, 2. El pazarlık yap ve kendi şirketini kur!',
+    energy: ENERGY_MAX,
+    news: dailyNewsForKey(dayKey),
     props: [],
     cars: [],
     inventory: {},
-    propPrices,
-    carPrices,
+    propPrices: buildDailyPropPrices(dayKey),
+    carPrices: buildDailyCarPrices(dayKey),
     comPrices,
-    comPrev,
+    comPrev: { ...comPrices },
     totalProfit: 0,
     xp: 0,
     jobId: 'galerici',
     shiftsDone: 0,
+    lastDayKey: dayKey,
+    lastEnergyAtMs: nowMs,
+    lastComWindowKey: winKey,
   };
 }
 
-function normalizeMarketPrices(data: TicaretSaveData): TicaretSaveData {
+function normalizeMarketPrices(data: TicaretSaveData, nowMs: number = Date.now()): TicaretSaveData {
+  const dayKey = data.lastDayKey || getLocalDateKey(nowMs);
+  const winKey = data.lastComWindowKey || getComWindowKey(nowMs);
   const nextPropPrices: Record<string, number> = { ...data.propPrices };
   PROPERTIES.forEach((p) => {
     const cur = nextPropPrices[p.id];
     if (typeof cur !== 'number' || cur < p.basePrice * 0.5) {
-      nextPropPrices[p.id] = p.basePrice;
+      nextPropPrices[p.id] = seededFluctuate(p.basePrice, `prop:${dayKey}:${p.id}`, 0.84, 1.24);
     }
   });
   const nextCarPrices: Record<string, number> = { ...data.carPrices };
   CARS.forEach((c) => {
     const cur = nextCarPrices[c.id];
     if (typeof cur !== 'number' || cur < c.basePrice * 0.5) {
-      nextCarPrices[c.id] = c.basePrice;
+      nextCarPrices[c.id] = seededFluctuate(c.basePrice, `car:${dayKey}:${c.id}`, 0.82, 1.22);
+    }
+  });
+  const nextComPrices: Record<string, number> = { ...data.comPrices };
+  const nextComPrev: Record<string, number> = { ...data.comPrev };
+  COMMODITIES.forEach((m) => {
+    if (typeof nextComPrices[m.id] !== 'number' || nextComPrices[m.id] < 50) {
+      nextComPrices[m.id] = seededFluctuate(m.basePrice, `com:${winKey}:${m.id}`, 0.72, 1.38);
+    }
+    if (typeof nextComPrev[m.id] !== 'number' || nextComPrev[m.id] < 50) {
+      nextComPrev[m.id] = nextComPrices[m.id];
     }
   });
   return {
     ...data,
     propPrices: nextPropPrices,
     carPrices: nextCarPrices,
+    comPrices: nextComPrices,
+    comPrev: nextComPrev,
     xp: Math.max(0, Number(data.xp ?? 0)),
     jobId: data.jobId || 'galerici',
     shiftsDone: Math.max(0, Number(data.shiftsDone ?? 0)),
+    lastDayKey: dayKey,
+    lastEnergyAtMs: data.lastEnergyAtMs ?? nowMs,
+    lastComWindowKey: winKey,
+  };
+}
+
+/**
+ * Pure real-time clock settlement engine.
+ * Runs on load and on every clock tick to apply:
+ *  - 24h midnight rollovers (rent, bank interest, loan interest, energy 3/3, daily prices)
+ *  - 8h energy regeneration (+1 up to 3)
+ *  - 4h commodity market price windows
+ *  - real-time property upgrade completions (12h / 24h)
+ *  - real-time car service completions (2h)
+ */
+function settleRealTime(
+  prev: TicaretSaveData,
+  nowMs: number,
+  forcedDays = 0,
+): { next: TicaretSaveData; changed: boolean; notices: string[] } {
+  const todayKey = getLocalDateKey(nowMs);
+  const winKey = getComWindowKey(nowMs);
+  const notices: string[] = [];
+  let changed = false;
+
+  let day = prev.day;
+  let cash = prev.cash;
+  let totalProfit = prev.totalProfit;
+  let energy = prev.energy;
+  let lastEnergyAtMs = prev.lastEnergyAtMs ?? nowMs;
+  let lastDayKey = prev.lastDayKey;
+  let lastComWindowKey = prev.lastComWindowKey;
+  let propPrices = prev.propPrices;
+  let carPrices = prev.carPrices;
+  let comPrices = prev.comPrices;
+  let comPrev = prev.comPrev;
+  let news = prev.news;
+  let props = prev.props;
+  let cars = prev.cars;
+
+  // 1) Property renovation real-time completions
+  let propsChanged = false;
+  const nextProps = props.map((op) => {
+    if (op.pendingLevel && op.upgradeEndsAtMs && nowMs >= op.upgradeEndsAtMs) {
+      propsChanged = true;
+      const def = findPropertyById(op.id);
+      notices.push(
+        `${def?.name || 'Mülk'} ${op.pendingLevel === 3 ? 'Otel/Konak inşaatı' : 'yenileme çalışması'} tamamlandı!`,
+      );
+      const { upgradeEndsAtMs: _u, pendingLevel: _p, ...rest } = op;
+      return { ...rest, level: op.pendingLevel };
+    }
+    return op;
+  });
+  if (propsChanged) {
+    props = nextProps;
+    changed = true;
+  }
+
+  // 2) Car maintenance/service real-time completions
+  let carsChanged = false;
+  const nextCars = cars.map((oc) => {
+    if (!oc.maintained && oc.serviceEndsAtMs && nowMs >= oc.serviceEndsAtMs) {
+      carsChanged = true;
+      const def = findCarById(oc.carId);
+      notices.push(`${def ? `${def.brand} ${def.name}` : 'Araç'} bakım ve ekspertizi tamamlandı (+%12 değer)!`);
+      const { serviceEndsAtMs: _s, ...rest } = oc;
+      return { ...rest, maintained: true };
+    }
+    return oc;
+  });
+  if (carsChanged) {
+    cars = nextCars;
+    changed = true;
+  }
+
+  // 3) 24-hour real calendar day rollover
+  if (!lastDayKey) {
+    lastDayKey = todayKey;
+    changed = true;
+  } else {
+    const missed = forcedDays > 0 ? forcedDays : Math.min(30, daysBetweenKeys(lastDayKey, todayKey));
+    if (missed > 0) {
+      changed = true;
+      const rent = calcDailyRent(props) * missed;
+      const bankInt = Math.round(prev.bankDeposit * 0.03 * missed);
+      const loanInt = Math.round(prev.loan * 0.04 * missed);
+      const netDaily = rent + bankInt - loanInt;
+      cash = Math.max(0, cash + netDaily);
+      totalProfit += Math.max(0, rent + bankInt);
+      day += missed;
+      energy = ENERGY_MAX;
+      lastEnergyAtMs = nowMs;
+      const seedKey = forcedDays > 0 ? `${todayKey}-admin-${day}` : todayKey;
+      lastDayKey = todayKey;
+      propPrices = buildDailyPropPrices(seedKey);
+      carPrices = buildDailyCarPrices(seedKey);
+      news = dailyNewsForKey(seedKey);
+      const summaryParts: string[] = [];
+      if (rent > 0) summaryParts.push(`Kira +${formatTL(rent)}`);
+      if (bankInt > 0) summaryParts.push(`Faiz +${formatTL(bankInt)}`);
+      if (loanInt > 0) summaryParts.push(`Kredi -${formatTL(loanInt)}`);
+      notices.push(
+        forcedDays > 0
+          ? `Yönetici: 1 gün ilerletildi${summaryParts.length ? ` · ${summaryParts.join(', ')}` : ''}`
+          : `${missed} gerçek gün geçti! Enerji 3/3 yenilendi${summaryParts.length ? ` · ${summaryParts.join(', ')}` : ''}`,
+      );
+    }
+  }
+
+  // 4) 8-hour energy regeneration (+1 per 8 real hours up to 3/3)
+  if (energy < ENERGY_MAX) {
+    const elapsed = nowMs - lastEnergyAtMs;
+    if (elapsed >= ENERGY_REGEN_MS) {
+      const gained = Math.min(ENERGY_MAX - energy, Math.floor(elapsed / ENERGY_REGEN_MS));
+      if (gained > 0) {
+        energy += gained;
+        lastEnergyAtMs = energy >= ENERGY_MAX ? nowMs : lastEnergyAtMs + gained * ENERGY_REGEN_MS;
+        changed = true;
+        notices.push(`+${gained} enerji yenilendi (${energy}/${ENERGY_MAX}).`);
+      }
+    }
+  } else if (prev.lastEnergyAtMs !== nowMs && !changed) {
+    // Keep energy anchor clean only when actually changing
+  }
+
+  // 5) 4-hour real-world commodity market refresh
+  if (lastComWindowKey !== winKey) {
+    comPrev = { ...comPrices };
+    comPrices = buildWindowComPrices(winKey);
+    lastComWindowKey = winKey;
+    changed = true;
+  }
+
+  if (!changed) return { next: prev, changed: false, notices: [] };
+  return {
+    next: {
+      ...prev,
+      day,
+      cash,
+      totalProfit,
+      energy,
+      lastEnergyAtMs,
+      lastDayKey,
+      lastComWindowKey,
+      propPrices,
+      carPrices,
+      comPrices,
+      comPrev,
+      news,
+      props,
+      cars,
+    },
+    changed: true,
+    notices,
   };
 }
 
@@ -143,6 +367,7 @@ function storageKeyFor(profile?: WalletProfile): string {
 }
 
 function loadSave(profile?: WalletProfile): TicaretSaveData {
+  const now = Date.now();
   try {
     const isGuest = !profile || profile.isGuest;
     const raw = isGuest
@@ -151,13 +376,13 @@ function loadSave(profile?: WalletProfile): TicaretSaveData {
     if (raw) {
       const parsed = JSON.parse(raw) as TicaretSaveData;
       if (typeof parsed.cash === 'number' && parsed.propPrices && parsed.carPrices && parsed.comPrices) {
-        return normalizeMarketPrices(parsed);
+        return settleRealTime(normalizeMarketPrices(parsed, now), now).next;
       }
     }
   } catch {
     // ignore
   }
-  return makeFreshSave();
+  return makeFreshSave(now);
 }
 
 interface Props {
@@ -177,6 +402,7 @@ export function TicaretSimulatorGame({
   onFinish,
   onRankingUpdated,
 }: Props) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sim, setSim] = useState<TicaretSaveData>(() => loadSave(profile));
   const [tab, setTab] = useState<TabId>('emlak');
   const [brandFilter, setBrandFilter] = useState<BrandId>('all');
@@ -203,10 +429,45 @@ export function TicaretSimulatorGame({
     setToast(msg);
     toastTimerRef.current = window.setTimeout(() => {
       setToast((p) => (p === msg ? null : p));
-    }, 3000);
+    }, 3600);
   }, []);
 
+  // Real-time 1-second world clock tick
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Automatically settle real-time day rollovers, 8h energy, 4h commodities, upgrades & service
+  useEffect(() => {
+    const { next, changed, notices } = settleRealTime(latestSimRef.current, nowMs);
+    if (changed) {
+      setSim(next);
+      if (notices.length > 0) {
+        karadenizAudio.playSfx('win');
+        flash(notices[0]);
+      }
+    }
+  }, [nowMs, flash]);
+
   const levelInfo = useMemo(() => ticaretLevelInfo(sim.xp ?? 0), [sim.xp]);
+
+  const todayKey = getLocalDateKey(nowMs);
+  const clockStr = formatClockTime(nowMs);
+  const dateStr = formatTurkishDate(nowMs);
+  const period = getDayPeriod(nowMs);
+  const dayProgressPct = Math.min(100, Math.max(0, (msSinceMidnight(nowMs) / DAY_MS) * 100));
+  const midnightLeftStr = formatHMS(msUntilMidnight(nowMs));
+  const comRefreshStr = formatHMS(msUntilNextComWindow(nowMs));
+  const nextEnergyStr =
+    sim.energy < ENERGY_MAX && sim.lastEnergyAtMs
+      ? formatHMS(Math.max(0, sim.lastEnergyAtMs + ENERGY_REGEN_MS - nowMs))
+      : null;
+
+  const activeShiftRemainingMs = sim.activeShift ? Math.max(0, sim.activeShift.endsAtMs - nowMs) : 0;
+  const activeShiftReady = Boolean(sim.activeShift && activeShiftRemainingMs <= 0);
 
   const gainXp = useCallback(
     (amount: number, reason?: string) => {
@@ -217,7 +478,7 @@ export function TicaretSimulatorGame({
         if (afterInfo.level > before) {
           karadenizAudio.playSfx('win');
           window.setTimeout(
-            () => flash(`Seviye Atladın! Sv.${afterInfo.level} — Yeni Ünvan: ${afterInfo.title}!`),
+            () => flash(`Seviye Atladın! Sv.${afterInfo.level} — ${afterInfo.title}!`),
             350,
           );
         } else if (reason) {
@@ -229,7 +490,7 @@ export function TicaretSimulatorGame({
     [flash],
   );
 
-  // Load cloud save once when signed-in profile is ready
+  // Load cloud save once when signed-in profile is ready & immediately settle elapsed real time
   useEffect(() => {
     let active = true;
     if (!profile || profile.isGuest) {
@@ -241,11 +502,17 @@ export function TicaretSimulatorGame({
     void loadTicaretSaveFromCloud(profile).then((res) => {
       if (!active) return;
       if (res) {
+        const now = Date.now();
         const local = latestSimRef.current;
         if (res.save.day >= local.day || local.day === 1) {
+          const normalized = normalizeMarketPrices(res.save, now);
+          const settled = settleRealTime(normalized, now);
           skipFirstSaveRef.current = true;
-          setSim(normalizeMarketPrices(res.save));
+          setSim(settled.next);
           setSaveState('saved');
+          if (settled.notices.length > 0) {
+            window.setTimeout(() => flash(settled.notices[0]), 400);
+          }
         }
       }
       setCloudReady(true);
@@ -253,7 +520,7 @@ export function TicaretSimulatorGame({
     return () => {
       active = false;
     };
-  }, [profile?.uid, profile?.isGuest]);
+  }, [profile?.uid, profile?.isGuest, flash]);
 
   // Persist to localStorage immediately
   useEffect(() => {
@@ -281,16 +548,7 @@ export function TicaretSimulatorGame({
     return sim.cash + sim.bankDeposit + propVal + carVal + comVal - sim.loan;
   }, [sim]);
 
-  const dailyRent = useMemo(
-    () =>
-      sim.props.reduce((sum, op) => {
-        const def = findPropertyById(op.id);
-        if (!def) return sum;
-        const mult = op.level === 3 ? 2.6 : op.level === 2 ? 1.6 : 1;
-        return sum + Math.round(def.baseRent * mult);
-      }, 0),
-    [sim.props],
-  );
+  const dailyRent = useMemo(() => calcDailyRent(sim.props), [sim.props]);
 
   const loadRankings = useCallback(async () => {
     if (!profile || profile.isGuest) return;
@@ -311,10 +569,8 @@ export function TicaretSimulatorGame({
       setSaveState(ok ? 'saved' : 'local');
       if (ok) {
         onRankingUpdatedRef.current?.();
-        if (tab === 'siralama') {
-          void loadRankings();
-        }
-        if (notifyUser) flash('Oyun, ünvan ve sıralama verilerin buluta kaydedildi!');
+        if (tab === 'siralama') void loadRankings();
+        if (notifyUser) flash('Oyun, vardiyalar ve sıralama verilerin buluta kaydedildi!');
       } else if (notifyUser) {
         flash('Buluta kayıt sırasında sorun oluştu, cihazda saklandı.');
       }
@@ -348,9 +604,7 @@ export function TicaretSimulatorGame({
   }, [sim, netWorth, dailyRent, cloudReady, profile?.uid, profile?.displayName, profile?.isAdmin, profile?.isGuest]);
 
   useEffect(() => {
-    if (tab === 'siralama') {
-      void loadRankings();
-    }
+    if (tab === 'siralama') void loadRankings();
   }, [tab, loadRankings]);
 
   const bestPropDeal = useMemo(() => {
@@ -407,7 +661,7 @@ export function TicaretSimulatorGame({
     return list;
   }, [brandFilter, carSort, sim.carPrices]);
 
-  // ==================== EMLAK (EV / OTEL) ====================
+  // ==================== EMLAK (EV / OTEL — 12s & 24s GERÇEK SÜRELİ İNŞAAT) ====================
   const buyProperty = (p: PropertyListing, free = false) => {
     const price = sim.propPrices[p.id] ?? p.basePrice;
     if (!free && sim.cash < price) {
@@ -422,30 +676,58 @@ export function TicaretSimulatorGame({
     }));
     karadenizAudio.playSfx('buy');
     gainXp(45);
-    flash(free ? `Yönetici: ${p.name} ücretsiz alındı! (+45 XP)` : `${p.name} satın alındı! (-${formatTL(price)})`);
+    flash(free ? `Yönetici: ${p.name} ücretsiz alındı!` : `${p.name} satın alındı (-${formatTL(price)})`);
   };
 
-  const upgradeProperty = (idx: number, targetLevel: 2 | 3, free = false) => {
+  const startUpgradeProperty = (idx: number, targetLevel: 2 | 3, instant = false) => {
     const op = sim.props[idx];
     const def = op ? findPropertyById(op.id) : undefined;
-    if (!op || !def || op.level >= targetLevel) return;
+    if (!op || !def || op.level >= targetLevel || (op.pendingLevel && !instant)) return;
     const cost = Math.round(def.basePrice * (targetLevel === 3 ? 0.65 : 0.35));
-    if (!free && sim.cash < cost) {
+    if (!instant && sim.cash < cost) {
       flash('Yükseltme için yeterli nakitin yok!');
       return;
     }
+    const durationMs = targetLevel === 3 ? PROP_UPGRADE_LV3_MS : PROP_UPGRADE_LV2_MS;
+    const endMs = Date.now() + durationMs;
     setSim((prev) => ({
       ...prev,
-      cash: free ? prev.cash : prev.cash - cost,
-      props: prev.props.map((item, i) => (i === idx ? { ...item, level: targetLevel } : item)),
+      cash: instant ? prev.cash : prev.cash - cost,
+      props: prev.props.map((item, i) => {
+        if (i !== idx) return item;
+        if (instant) {
+          const { upgradeEndsAtMs: _u, pendingLevel: _p, ...rest } = item;
+          return { ...rest, level: targetLevel };
+        }
+        return { ...item, pendingLevel: targetLevel, upgradeEndsAtMs: endMs };
+      }),
     }));
     karadenizAudio.playSfx('build');
-    gainXp(targetLevel === 3 ? 110 : 60);
-    flash(
-      targetLevel === 3
-        ? `${def.name} ${free ? 'ÜCRETSİZ ' : ''}Otel / Konak yapıldı!`
-        : `${def.name} ${free ? 'ÜCRETSİZ ' : ''}yenilendi!`,
-    );
+    if (instant) {
+      gainXp(targetLevel === 3 ? 110 : 60);
+      flash(`${def.name} ${targetLevel === 3 ? 'Otel/Konak' : 'yenilenmiş ev'} oldu!`);
+    } else {
+      flash(
+        `${def.name} inşaatı başladı (${formatDurationLabel(durationMs)}). Tamamlandığında otomatik yükselir.`,
+      );
+    }
+  };
+
+  const finishUpgradeNowAdmin = (idx: number) => {
+    const op = sim.props[idx];
+    if (!op || !op.pendingLevel) return;
+    const def = findPropertyById(op.id);
+    setSim((prev) => ({
+      ...prev,
+      props: prev.props.map((item, i) => {
+        if (i !== idx || !item.pendingLevel) return item;
+        const { upgradeEndsAtMs: _u, pendingLevel, ...rest } = item;
+        return { ...rest, level: pendingLevel };
+      }),
+    }));
+    karadenizAudio.playSfx('build');
+    gainXp(op.pendingLevel === 3 ? 110 : 60);
+    flash(`Yönetici: ${def?.name || 'Mülk'} inşaatı tamamlandı!`);
   };
 
   const sellProperty = (idx: number) => {
@@ -463,10 +745,10 @@ export function TicaretSimulatorGame({
     }));
     karadenizAudio.playSfx('win');
     gainXp(profit > 0 ? 55 : 25);
-    flash(`${def.name} satıldı! +${formatTL(salePrice)} (${profit >= 0 ? `+${formatTL(profit)} kâr` : `${formatTL(profit)}`})`);
+    flash(`${def.name} satıldı: +${formatTL(salePrice)}`);
   };
 
-  // ==================== OTO GALERİ (ARABA) ====================
+  // ==================== OTO GALERİ (ARABA — 2s GERÇEK SÜRELİ BAKIM) ====================
   const buyCar = (c: CarListing, free = false) => {
     const price = sim.carPrices[c.id] ?? c.basePrice;
     if (!free && sim.cash < price) {
@@ -486,26 +768,43 @@ export function TicaretSimulatorGame({
     }));
     karadenizAudio.playSfx('buy');
     gainXp(30);
-    flash(free ? `Yönetici: ${c.brand} ${c.name} ücretsiz eklendi!` : `${c.brand} ${c.name} satın alındı! (-${formatTL(price)})`);
+    flash(free ? `Yönetici: ${c.brand} ${c.name} ücretsiz eklendi!` : `${c.brand} ${c.name} satın alındı (-${formatTL(price)})`);
   };
 
-  const maintainCar = (uid: string) => {
+  const startMaintainCar = (uid: string) => {
     const oc = sim.cars.find((x) => x.uid === uid);
     const def = oc ? findCarById(oc.carId) : undefined;
-    if (!oc || !def || oc.maintained) return;
+    if (!oc || !def || oc.maintained || oc.serviceEndsAtMs) return;
     const cost = Math.round(def.basePrice * 0.04);
-    if (sim.cash < cost) {
+    if (!isAdmin && sim.cash < cost) {
       flash('Bakım için yeterli nakit yok!');
       return;
     }
+    const endMs = Date.now() + CAR_SERVICE_MS;
     setSim((prev) => ({
       ...prev,
-      cash: prev.cash - cost,
-      cars: prev.cars.map((x) => (x.uid === uid ? { ...x, maintained: true } : x)),
+      cash: isAdmin ? prev.cash : prev.cash - cost,
+      cars: prev.cars.map((x) => (x.uid === uid ? { ...x, serviceEndsAtMs: endMs } : x)),
     }));
     karadenizAudio.playSfx('dice');
+    flash(`${def.brand} ${def.name} servise alındı (2 saat). Bitince değeri +%12 artacak.`);
+  };
+
+  const finishCarServiceAdmin = (uid: string) => {
+    const oc = sim.cars.find((x) => x.uid === uid);
+    const def = oc ? findCarById(oc.carId) : undefined;
+    if (!oc || !def) return;
+    setSim((prev) => ({
+      ...prev,
+      cars: prev.cars.map((x) => {
+        if (x.uid !== uid) return x;
+        const { serviceEndsAtMs: _s, ...rest } = x;
+        return { ...rest, maintained: true };
+      }),
+    }));
+    karadenizAudio.playSfx('win');
     gainXp(25);
-    flash(`${def.brand} ${def.name} bakımı tamam! Satış değeri +%12 arttı!`);
+    flash(`Yönetici: ${def.brand} ${def.name} bakımı tamamlandı!`);
   };
 
   const sellCar = (uid: string) => {
@@ -522,7 +821,7 @@ export function TicaretSimulatorGame({
     }));
     karadenizAudio.playSfx('win');
     gainXp(profit > 0 ? 45 : 20);
-    flash(`${def.brand} ${def.name} satıldı! +${formatTL(salePrice)}`);
+    flash(`${def.brand} ${def.name} satıldı: +${formatTL(salePrice)}`);
   };
 
   // ==================== TİCARET PAZARI ====================
@@ -542,7 +841,7 @@ export function TicaretSimulatorGame({
       }));
       karadenizAudio.playSfx('buy');
       gainXp(15);
-      flash(`${qty} ${m.unit} ${m.name} alındı!`);
+      flash(`${qty} ${m.unit} ${m.name} alındı.`);
     } else {
       if (owned < qty) {
         flash('Depoda yeterli ürün yok!');
@@ -556,77 +855,114 @@ export function TicaretSimulatorGame({
       }));
       karadenizAudio.playSfx('buy');
       gainXp(15);
-      flash(`${qty} ${m.unit} ${m.name} satıldı! +${formatTL(gain)}`);
+      flash(`${qty} ${m.unit} ${m.name} satıldı: +${formatTL(gain)}`);
     }
   };
 
-  // ==================== MESLEK GÖREVLERİ & YENİ GÜN ====================
-  const handleCompleteProfessionTask = (task: ProfessionTask, profName: string, payout: number) => {
-    setSim((prev) => ({
-      ...prev,
-      cash: prev.cash + payout,
-      energy: isAdmin ? prev.energy : Math.max(0, prev.energy - task.energyCost),
-      shiftsDone: (prev.shiftsDone ?? 0) + 1,
-    }));
-    karadenizAudio.playSfx('win');
-    gainXp(task.xp);
-    flash(`${profName} · ${task.name}: +${formatTL(payout)} & +${task.xp} XP!`);
+  // ==================== GERÇEK ZAMANLI MESLEK VARDİYALARI ====================
+  const handleStartShift = (task: ProfessionTask, prof: ProfessionDef, payout: number) => {
+    if (sim.activeShift) {
+      flash('Zaten devam eden bir vardiyan var.');
+      return;
+    }
+    if (!isAdmin && sim.energy < task.energyCost) {
+      flash('Yetersiz enerji! Her 8 saatte +1 enerji, gece 00:00’da 3/3 yenilenir.');
+      return;
+    }
+    const now = Date.now();
+    const shift: TicaretActiveShift = {
+      taskId: task.id,
+      jobId: prof.id,
+      profName: prof.name,
+      taskName: task.name,
+      payout,
+      xp: task.xp,
+      energyCost: task.energyCost,
+      startedAtMs: now,
+      endsAtMs: now + task.durationMs,
+    };
+    setSim((prev) => {
+      const nextEnergy = isAdmin ? prev.energy : Math.max(0, prev.energy - task.energyCost);
+      const nextLastEnergy =
+        prev.energy >= ENERGY_MAX && nextEnergy < ENERGY_MAX ? now : prev.lastEnergyAtMs ?? now;
+      return {
+        ...prev,
+        energy: nextEnergy,
+        lastEnergyAtMs: nextLastEnergy,
+        activeShift: shift,
+      };
+    });
+    karadenizAudio.playSfx('dice');
+    flash(`${task.name} başladı! Süre: ${formatDurationLabel(task.durationMs)}.`);
   };
 
-  const nextDay = () => {
-    const bankInterest = Math.round(sim.bankDeposit * 0.03);
-    const loanInterest = Math.round(sim.loan * 0.04);
-    const netDaily = dailyRent + bankInterest - loanInterest;
-    const propPrices: Record<string, number> = {};
-    PROPERTIES.forEach((p) => (propPrices[p.id] = fluctuate(p.basePrice, 0.82, 1.32)));
-    const carPrices: Record<string, number> = {};
-    CARS.forEach((c) => (carPrices[c.id] = fluctuate(c.basePrice, 0.78, 1.28)));
-    const comPrices: Record<string, number> = {};
-    COMMODITIES.forEach((m) => (comPrices[m.id] = fluctuate(m.basePrice, 0.7, 1.4)));
-    const news = NEWS_EVENTS[Math.floor(Math.random() * NEWS_EVENTS.length)];
+  const handleClaimShift = () => {
+    const s = sim.activeShift;
+    if (!s || Date.now() < s.endsAtMs) return;
+    setSim((prev) => {
+      const { activeShift: _a, ...rest } = prev;
+      return {
+        ...rest,
+        cash: prev.cash + s.payout,
+        totalProfit: prev.totalProfit + s.payout,
+        shiftsDone: (prev.shiftsDone ?? 0) + 1,
+      };
+    });
+    karadenizAudio.playSfx('win');
+    gainXp(s.xp, `${s.taskName} teslim alındı: +${formatTL(s.payout)}`);
+  };
 
-    setSim((prev) => ({
-      ...prev,
-      day: prev.day + 1,
-      cash: Math.max(0, prev.cash + netDaily),
-      energy: 3,
-      news,
-      comPrev: { ...prev.comPrices },
-      propPrices,
-      carPrices,
-      comPrices,
-    }));
-    karadenizAudio.playSfx('horn');
-    gainXp(20);
-    flash(
-      `Gün ${sim.day + 1}: Kira +${formatTL(dailyRent)}, Mevduat +${formatTL(bankInterest)}${loanInterest > 0 ? `, Kredi -${formatTL(loanInterest)}` : ''}`,
+  const handleCancelShift = () => {
+    if (!sim.activeShift) return;
+    setSim((prev) => {
+      const { activeShift: _a, ...rest } = prev;
+      return rest;
+    });
+    flash('Aktif vardiya iptal edildi.');
+  };
+
+  const handleAdminFinishShift = () => {
+    if (!isAdmin || !sim.activeShift) return;
+    setSim((prev) =>
+      prev.activeShift
+        ? { ...prev, activeShift: { ...prev.activeShift, endsAtMs: Date.now() - 1000 } }
+        : prev,
     );
+    flash('Yönetici: Vardiya tamamlandı, kazancı teslim alabilirsin.');
+  };
+
+  const handleAdminAdvanceDay = () => {
+    if (!isAdmin) return;
+    const { next, notices } = settleRealTime(latestSimRef.current, Date.now(), 1);
+    setSim(next);
+    karadenizAudio.playSfx('horn');
+    if (notices.length > 0) flash(notices[0]);
   };
 
   const cashOutToHub = () => {
-    const key = `${storageKeyFor(profile)}_cashed_profit_v1`;
+    const key = `${storageKeyFor(profile)}_cashed_profit_v2`;
     let alreadyCashed = 0;
-    let lastCashDay = 0;
+    let lastDayKey = '';
     try {
-      const raw = JSON.parse(localStorage.getItem(key) || '{}') as { profit?: number; day?: number };
+      const raw = JSON.parse(localStorage.getItem(key) || '{}') as { profit?: number; dayKey?: string };
       alreadyCashed = Number.isFinite(Number(raw.profit)) ? Number(raw.profit) : 0;
-      lastCashDay = Number.isFinite(Number(raw.day)) ? Number(raw.day) : 0;
+      lastDayKey = String(raw.dayKey ?? '');
     } catch {
       // ignore
     }
     const unclaimedProfit = Math.max(0, sim.totalProfit - alreadyCashed);
-    if (lastCashDay >= sim.day && unclaimedProfit < 10000) {
-      flash('Bugünkü kazanç aktarımı zaten yapıldı. Yeni Gün’e geç veya daha fazla kâr et!');
+    if (lastDayKey === todayKey && unclaimedProfit < 10000) {
+      flash(`Bugünkü kazanç aktarımı yapıldı. Yeni aktarım ${midnightLeftStr} sonra (00:00).`);
       return;
     }
     const bonus = Math.min(25000, Math.max(500, Math.round(unclaimedProfit / 20)));
     try {
-      localStorage.setItem(key, JSON.stringify({ profit: sim.totalProfit, day: sim.day }));
+      localStorage.setItem(key, JSON.stringify({ profit: sim.totalProfit, dayKey: todayKey }));
     } catch {
       // ignore
     }
-    onFinish('win', bonus, `Ticaret Simülatörü Gün ${sim.day} kazanç aktarımı`);
-    flash(`Ana Oyun Kahvesi cüzdanına +${formatTL(bonus)} aktarıldı!`);
+    onFinish('win', bonus, `Ticaret Simülatörü ${todayKey} kazanç aktarımı`);
+    flash(`Ana Oyun Kahvesi cüzdanına +${formatTL(bonus)} aktarıldı.`);
   };
 
   const handleCompanyNameChange = useCallback((name?: string) => {
@@ -635,29 +971,31 @@ export function TicaretSimulatorGame({
 
   return (
     <div className="w-full max-w-6xl mx-auto p-2.5 sm:p-4 pb-20 flex flex-col gap-3 text-white">
-      {/* Header */}
+      {/* Top Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="h-9 px-3 rounded-lg bg-black/40 hover:bg-black/55 border border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          className="h-9 px-3 rounded-lg bg-black/40 hover:bg-black/55 border border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Anasayfa
         </button>
-        <div className="text-center">
-          <h2 className="font-display font-bold text-lg sm:text-2xl text-[#fde68a]">
+
+        <div className="text-center min-w-0">
+          <h2 className="font-display font-bold text-lg sm:text-2xl text-[#fde68a] truncate">
             Gerçek Hayat Ticaret Simülatörü
           </h2>
-          <p className="text-[11px] text-[#a7f3d0] font-mono">
-            Gün {sim.day} · Enerji {sim.energy}/3 · Kira +{formatTL(dailyRent)}
+          <p className="text-[11px] text-[#a7f3d0] font-mono truncate tabular-nums">
+            Gün {sim.day} · Kira +{formatTL(dailyRent)}/24s
             {sim.companyName ? ` · ${sim.companyName}` : ''}
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void pushSaveNow(true)}
-            className="h-9 px-2.5 rounded-lg bg-[#072936] hover:bg-[#0d3b4d] border border-[#34d399]/40 text-[#6ee7b7] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            className="h-9 px-2.5 rounded-lg bg-[#072936] hover:bg-[#0d3b4d] border border-[#34d399]/40 text-[#6ee7b7] text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
             title={saveState === 'saved' ? 'Buluta Kaydedildi' : 'Kaydet'}
           >
             {saveState === 'saved' ? (
@@ -671,17 +1009,22 @@ export function TicaretSimulatorGame({
               {saveState === 'saved' ? 'Kayıtlı' : saveState === 'saving' ? 'Kaydediliyor' : 'Kaydet'}
             </span>
           </button>
-          <button
-            type="button"
-            onClick={nextDay}
-            className="h-9 px-3 rounded-lg bg-gradient-to-b from-[#fde047] to-[#f59e0b] text-[#1f1300] text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow"
-          >
-            <Sun className="w-3.5 h-3.5" /> Yeni Gün
-          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleAdminAdvanceDay}
+              className="h-9 px-2.5 rounded-lg bg-[#ffc424] hover:bg-[#fde047] text-[#1f1300] text-[11px] font-extrabold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title="Yönetici: Test için 1 gerçek gün ilerlet"
+            >
+              <Sun className="w-3.5 h-3.5" /> +1 Gün
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
-              const fresh = makeFreshSave();
+              const fresh = makeFreshSave(Date.now());
               setSim(fresh);
               if (profile && !profile.isGuest) {
                 void deleteTicaretSaveFromCloud(profile);
@@ -696,32 +1039,84 @@ export function TicaretSimulatorGame({
         </div>
       </div>
 
-      {/* Top stats + Level & Title Bar */}
+      {/* Live 24-Hour Real-World Clock Strip */}
+      <div className="rounded-2xl bg-[#06222e] border border-white/15 px-3.5 py-2.5 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Clock className="w-4 h-4 text-[#fde047] shrink-0" />
+            <span className="font-mono font-extrabold text-base sm:text-lg text-white tabular-nums">
+              {clockStr}
+            </span>
+            <span className="text-[11px] text-white/70 truncate">
+              {dateStr} · <span className={period.accentText}>{period.label}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums text-white/75">
+            <span>
+              Gün sonuna: <strong className="text-[#fde047]">{midnightLeftStr}</strong>
+            </span>
+            <span className="hidden sm:inline text-white/35">·</span>
+            <span>
+              Enerji: <strong className="text-emerald-300">{sim.energy}/{ENERGY_MAX}</strong>
+              {nextEnergyStr ? ` (+1: ${nextEnergyStr})` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="h-1.5 w-full rounded-full bg-black/40 overflow-hidden">
+          <div
+            className={`h-full bg-gradient-to-r ${period.barGradient} transition-all duration-700`}
+            style={{ width: `${dayProgressPct}%` }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-white/60">
+          <span>
+            Gerçek saat uyumlu: 1 oyun günü = 24 saat · Kira, faiz ve piyasa her gece 00:00’da yenilenir.
+          </span>
+          {sim.activeShift && (
+            <button
+              type="button"
+              onClick={() => setTab('meslek')}
+              className={`font-mono font-bold cursor-pointer hover:underline tabular-nums ${
+                activeShiftReady ? 'text-emerald-300' : 'text-sky-300'
+              }`}
+            >
+              {activeShiftReady
+                ? `Vardiya Hazır: ${sim.activeShift.taskName} → Teslim Al`
+                : `Aktif İş: ${sim.activeShift.taskName} · ${formatHMS(activeShiftRemainingMs)}`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Top stats + Level 100 Bar */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
-        <div className="rounded-xl bg-[#072936] border border-[#34d399]/40 p-2.5">
+        <div className="rounded-xl bg-[#072936] border border-white/12 p-2.5">
           <p className="text-[10px] text-[#a7f3d0]">Nakit</p>
           <p className="font-mono font-extrabold text-base sm:text-lg text-[#4ade80] tabular-nums">
             {formatTL(sim.cash)}
           </p>
         </div>
-        <div className="rounded-xl bg-[#072936] border border-[#fbbf24]/40 p-2.5">
+        <div className="rounded-xl bg-[#072936] border border-white/12 p-2.5">
           <p className="text-[10px] text-[#fde68a]">Toplam Servet</p>
           <p className="font-mono font-extrabold text-base sm:text-lg text-[#fde047] tabular-nums">
             {formatTL(netWorth)}
           </p>
         </div>
-        <div className="rounded-xl bg-[#072936] border border-white/15 p-2.5">
+        <div className="rounded-xl bg-[#072936] border border-white/12 p-2.5">
           <p className="text-[10px] text-sky-200">Mülk &amp; Garaj</p>
-          <p className="font-mono font-extrabold text-base sm:text-lg text-white">
+          <p className="font-mono font-extrabold text-base sm:text-lg text-white tabular-nums">
             {sim.props.length} Ev · {sim.cars.length} Araç
           </p>
         </div>
-        <div className="rounded-xl bg-[#072936] border border-violet-400/40 p-2.5 flex flex-col justify-between gap-1">
+        <div className="rounded-xl bg-[#072936] border border-white/12 p-2.5 flex flex-col justify-between gap-1">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[10px] text-violet-200 font-bold flex items-center gap-1 truncate">
               <Award className="w-3.5 h-3.5 text-[#fde047] shrink-0" /> {levelInfo.title}
             </span>
-            <span className="text-[10px] font-mono font-extrabold text-[#fde047] shrink-0">
+            <span className="text-[10px] font-mono font-extrabold text-[#fde047] shrink-0 tabular-nums">
               Sv.{levelInfo.level}/100
             </span>
           </div>
@@ -732,7 +1127,7 @@ export function TicaretSimulatorGame({
             />
           </div>
           <div className="flex items-center justify-between gap-1">
-            <p className="text-[9px] font-mono text-white/65">
+            <p className="text-[9px] font-mono text-white/65 tabular-nums">
               {levelInfo.isMax ? 'MAKS SV.100' : `${levelInfo.xp} / ${levelInfo.nextLevelXp} XP`}
             </p>
             {isAdmin && !levelInfo.isMax && (
@@ -745,27 +1140,25 @@ export function TicaretSimulatorGame({
                   flash('Yönetici: Seviye 100 — Karadeniz Kralı aktif!');
                 }}
                 className="px-1.5 py-0.5 rounded bg-[#ffc424] text-[#1c1300] text-[9px] font-extrabold cursor-pointer shrink-0"
-                title="Yönetici: Seviye 100 Yap"
               >
                 Sv.100
               </button>
             )}
           </div>
         </div>
-        <div className="rounded-xl bg-[#072936] border border-white/15 p-2.5 flex items-center justify-between gap-2 col-span-2 lg:col-span-1">
+        <div className="rounded-xl bg-[#072936] border border-white/12 p-2.5 flex items-center justify-between gap-2 col-span-2 lg:col-span-1">
           <div>
             <p className="text-[10px] text-white/70">Borç / Banka</p>
-            <p className="font-mono font-bold text-xs text-[#fca5a5]">-{formatTL(sim.loan)}</p>
+            <p className="font-mono font-bold text-xs text-[#fca5a5] tabular-nums">-{formatTL(sim.loan)}</p>
           </div>
           {isAdmin && (
             <button
               type="button"
               onClick={() => {
                 setSim((p) => ({ ...p, cash: p.cash + 500000 }));
-                flash('Yönetici: +₺500.000 ücretsiz nakit eklendi!');
+                flash('Yönetici: +₺500.000 ücretsiz nakit eklendi.');
               }}
               className="h-7 px-2 rounded bg-[#ffc424] text-[#1c1300] text-[10px] font-extrabold cursor-pointer shrink-0"
-              title="Yönetici Ücretsiz Nakit"
             >
               +500K
             </button>
@@ -774,19 +1167,19 @@ export function TicaretSimulatorGame({
       </div>
 
       {/* Market News */}
-      <div className="rounded-xl bg-black/35 border border-[#fbbf24]/30 px-3 py-2 text-xs text-[#fde68a] flex items-center gap-2">
+      <div className="rounded-xl bg-black/30 border border-white/12 px-3 py-2 text-xs text-[#fde68a] flex items-center gap-2">
         <Sparkles className="w-4 h-4 shrink-0 text-[#fbbf24]" />
         <span className="truncate">{sim.news}</span>
       </div>
 
-      {/* Sticky Navigation Tabs (9 tabs, smooth horizontal scroll on narrow phones) */}
+      {/* Sticky Navigation Tabs */}
       <div className="sticky top-12 z-20 flex overflow-x-auto gap-1 bg-[#051a24]/95 backdrop-blur-md p-1.5 rounded-xl border border-white/15 shadow-lg">
         {[
           { id: 'emlak' as TabId, label: 'Emlak', Icon: Building2 },
           { id: 'galeri' as TabId, label: 'Oto Galeri', Icon: Car },
           { id: 'ikinciel' as TabId, label: '2. El Piyasa', Icon: Tag },
           { id: 'mesajlar' as TabId, label: 'Özel Sohbet', Icon: MessageSquare },
-          { id: 'meslek' as TabId, label: 'Meslekler', Icon: Briefcase },
+          { id: 'meslek' as TabId, label: activeShiftReady ? 'Meslek (Hazır!)' : 'Meslekler', Icon: Briefcase },
           { id: 'sirket' as TabId, label: 'Şirket & NPC', Icon: Crown },
           { id: 'pazar' as TabId, label: 'Pazar', Icon: ShoppingBag },
           { id: 'banka' as TabId, label: 'Banka', Icon: Landmark },
@@ -805,6 +1198,8 @@ export function TicaretSimulatorGame({
                   : id === 'mesajlar'
                   ? 'bg-[#38bdf8] text-[#031926]'
                   : 'bg-[#10b981] text-[#022c22]'
+                : id === 'meslek' && activeShiftReady
+                ? 'bg-emerald-900/70 text-emerald-200 hover:bg-emerald-800/80'
                 : 'text-white/80 hover:bg-white/10'
             }`}
           >
@@ -817,14 +1212,13 @@ export function TicaretSimulatorGame({
       {/* TAB 1: EMLAK & OTEL */}
       {tab === 'emlak' && (
         <div className="flex flex-col gap-3.5">
-          {/* Showroom header + sort bar */}
           <div className="flex flex-wrap items-end justify-between gap-2 pb-2 border-b border-white/10">
             <div>
               <h3 className="font-display font-bold text-lg text-white leading-tight">
                 Emlak Portföyü
               </h3>
-              <p className="text-[11px] text-white/65">
-                {PROPERTIES.length} gerçek konut &amp; ticari mülk · Her biri özgün fotoğrafıyla
+              <p className="text-[11px] text-white/65 tabular-nums">
+                {PROPERTIES.length} gerçek konut &amp; ticari mülk · Fiyat güncellemesi: {midnightLeftStr}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -921,7 +1315,7 @@ export function TicaretSimulatorGame({
                           {formatTL(price)}
                         </span>
                         <span className="font-mono text-[11px] text-emerald-300">
-                          +{formatTL(p.baseRent)}/gün
+                          +{formatTL(p.baseRent)}/24s
                         </span>
                       </div>
                     </div>
@@ -932,7 +1326,6 @@ export function TicaretSimulatorGame({
                       type="button"
                       onClick={() => setShowroomSelection({ kind: 'property', item: p, price })}
                       className="h-9 px-2.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-white/85 text-xs font-semibold cursor-pointer inline-flex items-center justify-center"
-                      title="İlanı İncele"
                       aria-label={`${p.name} detaylarını incele`}
                     >
                       <Eye className="w-4 h-4" />
@@ -970,10 +1363,12 @@ export function TicaretSimulatorGame({
                   const mult = op.level === 3 ? 2.1 : op.level === 2 ? 1.45 : 1;
                   const salePrice = Math.round((sim.propPrices[op.id] ?? def.basePrice) * mult);
                   const profit = salePrice - op.boughtFor;
+                  const upgrading = Boolean(op.pendingLevel && op.upgradeEndsAtMs);
+                  const upgradeLeftMs = op.upgradeEndsAtMs ? Math.max(0, op.upgradeEndsAtMs - nowMs) : 0;
                   return (
                     <div
                       key={`${op.id}_${i}`}
-                      className="rounded-xl bg-[#072936] border border-white/15 p-2 flex items-center gap-2.5"
+                      className="rounded-xl bg-[#072936] border border-white/15 p-2.5 flex items-center gap-2.5"
                     >
                       <div className="w-24 aspect-[4/3] rounded-lg overflow-hidden shrink-0 border border-white/15 bg-[#041822]">
                         <TicaretAssetImage
@@ -991,41 +1386,61 @@ export function TicaretSimulatorGame({
                               ({op.level === 3 ? 'Otel/Konak' : op.level === 2 ? 'Yenilenmiş' : 'Normal'})
                             </span>
                           </span>
-                          <span className="font-mono text-emerald-300 font-bold shrink-0 tabular-nums">{formatTL(salePrice)}</span>
+                          <span className="font-mono text-emerald-300 font-bold shrink-0 tabular-nums">
+                            {formatTL(salePrice)}
+                          </span>
                         </div>
                         <p className="text-[10px] font-mono text-white/70 tabular-nums">
                           Alış: {formatTL(op.boughtFor)} ·{' '}
                           <span className={profit >= 0 ? 'text-emerald-300 font-bold' : 'text-red-300 font-bold'}>
-                            {profit >= 0 ? `+${formatTL(profit)} kâr` : `${formatTL(profit)}`}
+                            {profit >= 0 ? `+${formatTL(profit)} kâr` : formatTL(profit)}
                           </span>
                         </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {op.level < 2 && (
+                        {upgrading ? (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] font-mono text-sky-200 tabular-nums">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              Sv.{op.pendingLevel} inşaatı: {formatHMS(upgradeLeftMs)}
+                            </span>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => finishUpgradeNowAdmin(i)}
+                                className="h-6 px-2 rounded bg-[#ffc424] text-[#1c1300] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                Bitir
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {op.level < 2 && (
+                              <button
+                                type="button"
+                                onClick={() => startUpgradeProperty(i, 2, isAdmin)}
+                                className="h-6 px-2 rounded bg-sky-600 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                {isAdmin ? 'Ücretsiz Ev Yap' : `Ev Yap · 12s (${formatTL(Math.round(def.basePrice * 0.35))})`}
+                              </button>
+                            )}
+                            {op.level < 3 && (
+                              <button
+                                type="button"
+                                onClick={() => startUpgradeProperty(i, 3, isAdmin)}
+                                className="h-6 px-2 rounded bg-[#c2392b] text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                {isAdmin ? 'Ücretsiz Otel Yap' : `Otel Yap · 24s (${formatTL(Math.round(def.basePrice * 0.65))})`}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => upgradeProperty(i, 2, isAdmin)}
-                              className="h-6 px-2 rounded bg-sky-600 text-white text-[10px] font-bold cursor-pointer"
+                              onClick={() => sellProperty(i)}
+                              className="h-6 px-2.5 rounded bg-[#f59e0b] text-[#1f1300] text-[10px] font-extrabold cursor-pointer ml-auto"
                             >
-                              {isAdmin ? 'Ücretsiz Ev Yap' : `Ev Yap (${formatTL(Math.round(def.basePrice * 0.35))})`}
+                              Sat
                             </button>
-                          )}
-                          {op.level < 3 && (
-                            <button
-                              type="button"
-                              onClick={() => upgradeProperty(i, 3, isAdmin)}
-                              className="h-6 px-2 rounded bg-[#c2392b] text-white text-[10px] font-bold cursor-pointer"
-                            >
-                              {isAdmin ? 'Ücretsiz Otel Yap' : `Otel Yap (${formatTL(Math.round(def.basePrice * 0.65))})`}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => sellProperty(i)}
-                            className="h-6 px-2.5 rounded bg-[#f59e0b] text-[#1f1300] text-[10px] font-extrabold cursor-pointer ml-auto"
-                          >
-                            Sat
-                          </button>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1039,14 +1454,13 @@ export function TicaretSimulatorGame({
       {/* TAB 2: OTO GALERİ */}
       {tab === 'galeri' && (
         <div className="flex flex-col gap-3.5">
-          {/* Showroom header + sort bar */}
           <div className="flex flex-wrap items-end justify-between gap-2 pb-2 border-b border-white/10">
             <div>
               <h3 className="font-display font-bold text-lg text-white leading-tight">
                 Yetkili Oto Galeri
               </h3>
-              <p className="text-[11px] text-white/65">
-                {CARS.length} gerçek otomobil markası · Her modelin kendi özgün fotoğrafı &amp; teknik verisi
+              <p className="text-[11px] text-white/65 tabular-nums">
+                {CARS.length} gerçek otomobil markası · Fiyat güncellemesi: {midnightLeftStr}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1086,7 +1500,6 @@ export function TicaretSimulatorGame({
             </div>
           )}
 
-          {/* Horizontal scrollable Brand Filter Bar (13 real brands) */}
           <div className="flex overflow-x-auto gap-1.5 pb-1">
             {BRAND_FILTERS.map((bf) => {
               const active = brandFilter === bf.id;
@@ -1158,9 +1571,7 @@ export function TicaretSimulatorGame({
                     <div className="p-3.5 pb-2 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <TicaretBrandMark brand={c.brand} compact />
-                        <span className="text-[11px] font-mono text-white/60 tabular-nums">
-                          {c.year}
-                        </span>
+                        <span className="text-[11px] font-mono text-white/60 tabular-nums">{c.year}</span>
                       </div>
                       <button
                         type="button"
@@ -1190,7 +1601,6 @@ export function TicaretSimulatorGame({
                       type="button"
                       onClick={() => setShowroomSelection({ kind: 'car', item: c, price })}
                       className="h-9 px-2.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-white/85 text-xs font-semibold cursor-pointer inline-flex items-center justify-center"
-                      title="Aracı İncele"
                       aria-label={`${c.brand} ${c.name} detaylarını incele`}
                     >
                       <Eye className="w-4 h-4" />
@@ -1227,10 +1637,12 @@ export function TicaretSimulatorGame({
                   if (!def) return null;
                   const salePrice = Math.round((sim.carPrices[oc.carId] ?? def.basePrice) * (oc.maintained ? 1.12 : 1));
                   const profit = salePrice - oc.boughtFor;
+                  const servicing = Boolean(!oc.maintained && oc.serviceEndsAtMs);
+                  const serviceLeftMs = oc.serviceEndsAtMs ? Math.max(0, oc.serviceEndsAtMs - nowMs) : 0;
                   return (
                     <div
                       key={oc.uid}
-                      className="rounded-xl bg-[#072936] border border-white/15 p-2 flex items-center gap-2.5"
+                      className="rounded-xl bg-[#072936] border border-white/15 p-2.5 flex items-center gap-2.5"
                     >
                       <div className="w-24 aspect-[4/3] rounded-lg overflow-hidden shrink-0 border border-white/15 bg-[#031824]">
                         <TicaretAssetImage
@@ -1243,7 +1655,11 @@ export function TicaretSimulatorGame({
                       <div className="flex-1 min-w-0 flex flex-col gap-1">
                         <p className="text-xs font-bold truncate">
                           {def.brand} {def.name}{' '}
-                          {oc.maintained && <span className="text-emerald-300">(Bakımlı)</span>}
+                          {oc.maintained && (
+                            <span className="text-emerald-300 font-normal inline-flex items-center gap-0.5">
+                              <CheckCircle2 className="w-3 h-3" /> Bakımlı
+                            </span>
+                          )}
                           {def.legacy && <span className="text-amber-300/80 font-normal"> · Arşiv</span>}
                         </p>
                         <p className="text-[10.5px] font-mono text-[#fde047] tabular-nums">
@@ -1252,24 +1668,41 @@ export function TicaretSimulatorGame({
                             {profit >= 0 ? `+${formatTL(profit)}` : formatTL(profit)}
                           </span>
                         </p>
-                        <div className="flex gap-1.5 mt-0.5">
-                          {!oc.maintained && (
+                        {servicing ? (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] font-mono text-sky-200 tabular-nums mt-0.5">
+                            <span className="inline-flex items-center gap-1">
+                              <Wrench className="w-3 h-3" /> Serviste: {formatHMS(serviceLeftMs)}
+                            </span>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => finishCarServiceAdmin(oc.uid)}
+                                className="h-6 px-2 rounded bg-[#ffc424] text-[#1c1300] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                Bitir
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex gap-1.5 mt-0.5">
+                            {!oc.maintained && (
+                              <button
+                                type="button"
+                                onClick={() => startMaintainCar(oc.uid)}
+                                className="h-6 px-2 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Bakım · 2 saat (+%12)
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => maintainCar(oc.uid)}
-                              className="h-6 px-2 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                              onClick={() => sellCar(oc.uid)}
+                              className="h-6 px-2.5 rounded bg-[#f59e0b] text-[#1f1300] text-[10px] font-extrabold cursor-pointer ml-auto"
                             >
-                              Bakım &amp; Ekspertiz (+%12)
+                              Sat
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => sellCar(oc.uid)}
-                            className="h-6 px-2.5 rounded bg-[#f59e0b] text-[#1f1300] text-[10px] font-extrabold cursor-pointer ml-auto"
-                          >
-                            Sat
-                          </button>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1338,16 +1771,22 @@ export function TicaretSimulatorGame({
         />
       )}
 
-      {/* TAB 3: MESLEKLER & ÇALIŞMA */}
+      {/* TAB 3: MESLEKLER & GERÇEK ZAMANLI VARDİYALAR */}
       {tab === 'meslek' && (
         <TicaretCareersTab
+          nowMs={nowMs}
           level={levelInfo.level}
           energy={sim.energy}
+          lastEnergyAtMs={sim.lastEnergyAtMs}
           activeJobId={sim.jobId || 'galerici'}
+          activeShift={sim.activeShift}
           shiftsDone={sim.shiftsDone ?? 0}
           isAdmin={isAdmin}
           onSelectJob={(jobId) => setSim((p) => ({ ...p, jobId }))}
-          onCompleteTask={handleCompleteProfessionTask}
+          onStartShift={handleStartShift}
+          onClaimShift={handleClaimShift}
+          onCancelShift={handleCancelShift}
+          onAdminFinishShift={handleAdminFinishShift}
           onFlash={flash}
         />
       )}
@@ -1358,7 +1797,8 @@ export function TicaretSimulatorGame({
           profile={profile}
           isAdmin={isAdmin}
           cash={sim.cash}
-          day={sim.day}
+          nowMs={nowMs}
+          dayKey={todayKey}
           allPlayers={allPlayers}
           onSpendCash={(amt) => setSim((p) => ({ ...p, cash: Math.max(0, p.cash - amt) }))}
           onGainCash={(amt) => setSim((p) => ({ ...p, cash: p.cash + amt, totalProfit: p.totalProfit + amt }))}
@@ -1368,74 +1808,92 @@ export function TicaretSimulatorGame({
         />
       )}
 
-      {/* TAB 5: TİCARET PAZARI */}
+      {/* TAB 5: TİCARET PAZARI (4 SAATLİK GERÇEK FİYAT PENCERESİ) */}
       {tab === 'pazar' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {COMMODITIES.map((m) => {
-            const price = sim.comPrices[m.id] ?? m.basePrice;
-            const prev = sim.comPrev[m.id] ?? m.basePrice;
-            const owned = sim.inventory[m.id] ?? 0;
-            const up = price >= prev;
-            return (
-              <div key={m.id} className="rounded-xl bg-[#072936] border border-white/15 p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-display font-bold text-sm">{m.name}</p>
-                  <p className="text-xs font-mono text-[#fde047]">
-                    {formatTL(price)} / {m.unit}{' '}
-                    <span className={up ? 'text-emerald-300' : 'text-red-300'}>{up ? '▲' : '▼'}</span>
-                  </p>
-                  <p className="text-[10px] text-white/70">Deponda: {owned} {m.unit}</p>
-                </div>
-                <div className="flex flex-col gap-1 shrink-0">
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => tradeCommodity(m, 1, 'buy')}
-                      className="h-7 px-2 rounded bg-[#10b981] text-[#022c22] text-[10px] font-extrabold cursor-pointer"
-                    >
-                      +1 Al
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => tradeCommodity(m, 5, 'buy')}
-                      className="h-7 px-2 rounded bg-[#059669] text-white text-[10px] font-bold cursor-pointer"
-                    >
-                      +5
-                    </button>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+            <div>
+              <h3 className="font-display font-bold text-lg text-white">Ticaret Pazarı</h3>
+              <p className="text-[11px] text-white/65">
+                Fiyatlar her 4 gerçek saatte (00:00, 04:00, 08:00, 12:00, 16:00, 20:00) güncellenir
+              </p>
+            </div>
+            <span className="text-xs font-mono text-[#fde047] tabular-nums">
+              Sonraki güncelleme: {comRefreshStr}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {COMMODITIES.map((m) => {
+              const price = sim.comPrices[m.id] ?? m.basePrice;
+              const prev = sim.comPrev[m.id] ?? m.basePrice;
+              const owned = sim.inventory[m.id] ?? 0;
+              const up = price >= prev;
+              return (
+                <div key={m.id} className="rounded-xl bg-[#072936] border border-white/12 p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-display font-bold text-sm">{m.name}</p>
+                    <p className="text-xs font-mono text-[#fde047] tabular-nums">
+                      {formatTL(price)} / {m.unit}{' '}
+                      <span className={up ? 'text-emerald-300' : 'text-red-300'}>{up ? '▲' : '▼'}</span>
+                    </p>
+                    <p className="text-[10.5px] text-white/70 tabular-nums">Deponda: {owned} {m.unit}</p>
                   </div>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      disabled={owned < 1}
-                      onClick={() => tradeCommodity(m, 1, 'sell')}
-                      className="h-7 px-2 rounded bg-[#f59e0b] disabled:opacity-35 text-[#1f1300] text-[10px] font-extrabold cursor-pointer"
-                    >
-                      1 Sat
-                    </button>
-                    <button
-                      type="button"
-                      disabled={owned < 5}
-                      onClick={() => tradeCommodity(m, 5, 'sell')}
-                      className="h-7 px-2 rounded bg-[#d97706] disabled:opacity-35 text-white text-[10px] font-bold cursor-pointer"
-                    >
-                      5 Sat
-                    </button>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => tradeCommodity(m, 1, 'buy')}
+                        className="h-7 px-2 rounded bg-[#10b981] text-[#022c22] text-[10px] font-extrabold cursor-pointer"
+                      >
+                        +1 Al
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => tradeCommodity(m, 5, 'buy')}
+                        className="h-7 px-2 rounded bg-[#059669] text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        +5
+                      </button>
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        disabled={owned < 1}
+                        onClick={() => tradeCommodity(m, 1, 'sell')}
+                        className="h-7 px-2 rounded bg-[#f59e0b] disabled:opacity-35 text-[#1f1300] text-[10px] font-extrabold cursor-pointer"
+                      >
+                        1 Sat
+                      </button>
+                      <button
+                        type="button"
+                        disabled={owned < 5}
+                        onClick={() => tradeCommodity(m, 5, 'sell')}
+                        className="h-7 px-2 rounded bg-[#d97706] disabled:opacity-35 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        5 Sat
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
       {/* TAB 6: BANKA & KREDİ */}
       {tab === 'banka' && (
-        <div className="rounded-xl bg-[#072936] border border-[#fbbf24]/35 p-4 flex flex-col gap-2.5 max-w-xl mx-auto w-full">
-          <h3 className="font-display font-bold text-base text-[#fde68a] flex items-center gap-1.5">
-            <Landmark className="w-4 h-4" /> Banka &amp; Kredi
-          </h3>
-          <p className="text-xs font-mono text-white/85">
-            Vadeli Mevduat (%3/gün): <strong className="text-emerald-300">{formatTL(sim.bankDeposit)}</strong>
+        <div className="rounded-2xl bg-[#072936] border border-white/15 p-4 flex flex-col gap-3 max-w-xl mx-auto w-full">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display font-bold text-base text-[#fde68a] flex items-center gap-1.5">
+              <Landmark className="w-4 h-4" /> Banka &amp; Kredi
+            </h3>
+            <span className="text-[11px] font-mono text-white/65 tabular-nums">
+              Faiz işleme: {midnightLeftStr}
+            </span>
+          </div>
+          <p className="text-xs font-mono text-white/85 tabular-nums">
+            Vadeli Mevduat (%3 / 24 saat): <strong className="text-emerald-300">{formatTL(sim.bankDeposit)}</strong>
           </p>
           <div className="flex gap-2">
             <button
@@ -1455,8 +1913,8 @@ export function TicaretSimulatorGame({
               50K Çek
             </button>
           </div>
-          <p className="text-xs font-mono text-white/85 mt-1">
-            Kredi Borcu (%4/gün): <strong className="text-red-300">{formatTL(sim.loan)}</strong>
+          <p className="text-xs font-mono text-white/85 mt-1 tabular-nums">
+            Kredi Borcu (%4 / 24 saat): <strong className="text-red-300">{formatTL(sim.loan)}</strong>
           </p>
           <div className="flex gap-2">
             <button
@@ -1483,14 +1941,14 @@ export function TicaretSimulatorGame({
             onClick={cashOutToHub}
             className="mt-2 h-10 rounded-lg bg-gradient-to-b from-[#fde047] to-[#f59e0b] text-[#1f1300] text-xs font-extrabold cursor-pointer"
           >
-            Ticaret Kârını Oyun Kahvesi Cüzdanına Aktar
+            Günlük Kârı Oyun Kahvesi Cüzdanına Aktar
           </button>
         </div>
       )}
 
       {/* TAB 7: OYUNCU SIRALAMASI */}
       {tab === 'siralama' && (
-        <div className="rounded-xl bg-[#072936] border border-[#fbbf24]/45 p-4 flex flex-col gap-3">
+        <div className="rounded-2xl bg-[#072936] border border-white/15 p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display font-bold text-lg text-[#fde68a] flex items-center gap-2">
@@ -1498,7 +1956,7 @@ export function TicaretSimulatorGame({
               </h3>
               <p className="text-[11px] text-[#a7f3d0]">
                 {profile && !profile.isGuest
-                  ? 'Servet, seviye, ünvan, şirket, ev ve araç verilerin otomatik buluta kaydedilir.'
+                  ? 'Servet, seviye, ünvan, şirket, ev, araç ve aktif vardiyalar otomatik buluta kaydedilir.'
                   : 'Misafir oynuyorsun: veriler cihazda saklanır. Canlı sıralama için Google ile giriş yap.'}
               </p>
             </div>
@@ -1528,11 +1986,11 @@ export function TicaretSimulatorGame({
                 <p className="font-bold text-white">
                   {profile?.displayName || 'Misafir'} · Sv.{levelInfo.level} {levelInfo.title}
                 </p>
-                <p className="text-[11px] text-[#a7f3d0] font-mono">
+                <p className="text-[11px] text-[#a7f3d0] font-mono tabular-nums">
                   Gün {sim.day} · {sim.props.length} Ev · {sim.cars.length} Araç
                 </p>
               </div>
-              <span className="font-mono font-extrabold text-sm text-[#fde047]">{formatTL(netWorth)}</span>
+              <span className="font-mono font-extrabold text-sm text-[#fde047] tabular-nums">{formatTL(netWorth)}</span>
             </div>
           ) : loadingRanks ? (
             <p className="text-xs text-[#a7f3d0] py-4 text-center">Sıralama yükleniyor...</p>
@@ -1551,7 +2009,7 @@ export function TicaretSimulatorGame({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`font-mono font-extrabold w-7 shrink-0 ${
+                      className={`font-mono font-extrabold w-7 shrink-0 tabular-nums ${
                         idx === 0
                           ? 'text-[#ffe066]'
                           : idx === 1
@@ -1564,14 +2022,14 @@ export function TicaretSimulatorGame({
                       #{idx + 1}
                     </span>
                     <div className="min-w-0">
-                      <p className="font-bold text-white truncate flex items-center gap-1">
+                      <p className="font-bold text-white truncate flex items-center gap-1.5">
                         {r.displayName}
                         {r.isAdmin && <ShieldCheck className="w-3.5 h-3.5 text-[#ffc424] shrink-0" />}
-                        <span className="px-1.5 py-0.5 rounded bg-violet-500/30 border border-violet-300/30 text-[9.5px] font-semibold text-violet-100 shrink-0">
-                          Sv.{r.level} {r.title}
+                        <span className="text-[10.5px] font-normal text-violet-200 shrink-0">
+                          · Sv.{r.level} {r.title}
                         </span>
                       </p>
-                      <p className="text-[10.5px] text-[#a7f3d0] font-mono">
+                      <p className="text-[10.5px] text-[#a7f3d0] font-mono tabular-nums">
                         Gün {r.day} · {r.propsCount} Ev · {r.carsCount} Araç
                         {r.companyName ? ` · ${r.companyName}` : ''}
                       </p>
@@ -1591,11 +2049,9 @@ export function TicaretSimulatorGame({
                         <MessageSquare className="w-3 h-3" />
                       </button>
                     )}
-                    <div className="text-right">
+                    <div className="text-right tabular-nums">
                       <p className="font-mono font-extrabold text-sm text-[#fde047]">{formatTL(r.netWorth)}</p>
-                      <p className="text-[10px] font-mono text-white/70">
-                        Kira +{formatTL(r.dailyRent)}
-                      </p>
+                      <p className="text-[10px] font-mono text-white/70">Kira +{formatTL(r.dailyRent)}/24s</p>
                     </div>
                   </div>
                 </div>

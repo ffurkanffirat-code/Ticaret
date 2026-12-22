@@ -20,6 +20,8 @@ export interface TicaretOwnedProperty {
   id: string;
   level: 1 | 2 | 3;
   boughtFor: number;
+  upgradeEndsAtMs?: number;
+  pendingLevel?: 2 | 3;
 }
 
 export interface TicaretOwnedCar {
@@ -27,6 +29,19 @@ export interface TicaretOwnedCar {
   carId: string;
   boughtFor: number;
   maintained: boolean;
+  serviceEndsAtMs?: number;
+}
+
+export interface TicaretActiveShift {
+  taskId: string;
+  jobId: string;
+  profName: string;
+  taskName: string;
+  payout: number;
+  xp: number;
+  energyCost: number;
+  startedAtMs: number;
+  endsAtMs: number;
 }
 
 export interface TicaretSaveData {
@@ -48,6 +63,10 @@ export interface TicaretSaveData {
   companyName?: string;
   jobId?: string;
   shiftsDone?: number;
+  lastDayKey?: string;
+  lastEnergyAtMs?: number;
+  lastComWindowKey?: string;
+  activeShift?: TicaretActiveShift;
 }
 
 export interface TicaretRankingEntry {
@@ -179,6 +198,32 @@ export async function loadTicaretSaveFromCloud(
         companyName: typeof d.companyName === 'string' && d.companyName ? d.companyName : undefined,
         jobId: typeof d.jobId === 'string' && d.jobId ? d.jobId : 'galerici',
         shiftsDone: Math.max(0, Number(d.shiftsDone ?? 0)),
+        lastDayKey: typeof d.lastDayKey === 'string' && d.lastDayKey ? d.lastDayKey : undefined,
+        lastEnergyAtMs:
+          typeof d.lastEnergyAtMs === 'number' && Number.isFinite(d.lastEnergyAtMs) && d.lastEnergyAtMs > 0
+            ? d.lastEnergyAtMs
+            : undefined,
+        lastComWindowKey:
+          typeof d.lastComWindowKey === 'string' && d.lastComWindowKey
+            ? d.lastComWindowKey
+            : undefined,
+        activeShift:
+          d.activeShift &&
+          typeof d.activeShift === 'object' &&
+          typeof (d.activeShift as TicaretActiveShift).taskId === 'string' &&
+          typeof (d.activeShift as TicaretActiveShift).endsAtMs === 'number'
+            ? {
+                taskId: String((d.activeShift as TicaretActiveShift).taskId).slice(0, 32),
+                jobId: String((d.activeShift as TicaretActiveShift).jobId || 'galerici').slice(0, 32),
+                profName: String((d.activeShift as TicaretActiveShift).profName || '').slice(0, 60),
+                taskName: String((d.activeShift as TicaretActiveShift).taskName || '').slice(0, 80),
+                payout: Math.max(0, Number((d.activeShift as TicaretActiveShift).payout ?? 0)),
+                xp: Math.max(0, Number((d.activeShift as TicaretActiveShift).xp ?? 0)),
+                energyCost: Math.max(0, Number((d.activeShift as TicaretActiveShift).energyCost ?? 1)),
+                startedAtMs: Number((d.activeShift as TicaretActiveShift).startedAtMs ?? Date.now()),
+                endsAtMs: Number((d.activeShift as TicaretActiveShift).endsAtMs ?? Date.now()),
+              }
+            : undefined,
       },
       updatedAtMs: d.updatedAt?.toMillis?.() ?? 0,
     };
@@ -251,6 +296,28 @@ export async function saveTicaretStateToCloud(
     }
     if (typeof sim.shiftsDone === 'number') {
       saveDocPayload.shiftsDone = Math.max(0, Math.min(1000000, Math.round(sim.shiftsDone)));
+    }
+    if (sim.lastDayKey) {
+      saveDocPayload.lastDayKey = sim.lastDayKey.slice(0, 16);
+    }
+    if (typeof sim.lastEnergyAtMs === 'number' && Number.isFinite(sim.lastEnergyAtMs) && sim.lastEnergyAtMs > 0) {
+      saveDocPayload.lastEnergyAtMs = Math.round(sim.lastEnergyAtMs);
+    }
+    if (sim.lastComWindowKey) {
+      saveDocPayload.lastComWindowKey = sim.lastComWindowKey.slice(0, 24);
+    }
+    if (sim.activeShift) {
+      saveDocPayload.activeShift = {
+        taskId: sim.activeShift.taskId.slice(0, 32),
+        jobId: sim.activeShift.jobId.slice(0, 32),
+        profName: sim.activeShift.profName.slice(0, 60),
+        taskName: sim.activeShift.taskName.slice(0, 80),
+        payout: Math.max(0, Math.round(sim.activeShift.payout)),
+        xp: Math.max(0, Math.round(sim.activeShift.xp)),
+        energyCost: Math.max(0, Math.round(sim.activeShift.energyCost)),
+        startedAtMs: Math.round(sim.activeShift.startedAtMs),
+        endsAtMs: Math.round(sim.activeShift.endsAtMs),
+      };
     }
 
     const rankingPayload: Record<string, unknown> = {

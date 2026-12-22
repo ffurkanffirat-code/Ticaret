@@ -135,7 +135,7 @@ service cloud.firestore {
 
     function isValidTicaretSave(d) {
       return d.keys().hasAll(['ownerId', 'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news', 'props', 'cars', 'inventory', 'propPrices', 'carPrices', 'comPrices', 'comPrev', 'totalProfit', 'updatedAt'])
-        && d.keys().hasOnly(['ownerId', 'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news', 'props', 'cars', 'inventory', 'propPrices', 'carPrices', 'comPrices', 'comPrev', 'totalProfit', 'xp', 'companyName', 'jobId', 'shiftsDone', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news', 'props', 'cars', 'inventory', 'propPrices', 'carPrices', 'comPrices', 'comPrev', 'totalProfit', 'xp', 'companyName', 'jobId', 'shiftsDone', 'lastDayKey', 'lastEnergyAtMs', 'lastComWindowKey', 'activeShift', 'updatedAt'])
         && isValidId(d.ownerId)
         && d.day is number && d.day >= 1 && d.day <= 1000000
         && d.cash is number && d.cash >= 0 && d.cash <= 10000000000
@@ -155,6 +155,10 @@ service cloud.firestore {
         && (!('companyName' in d) || (d.companyName is string && d.companyName.size() <= 50))
         && (!('jobId' in d) || (d.jobId is string && d.jobId.size() <= 32))
         && (!('shiftsDone' in d) || (d.shiftsDone is number && d.shiftsDone >= 0 && d.shiftsDone <= 1000000))
+        && (!('lastDayKey' in d) || (d.lastDayKey is string && d.lastDayKey.size() <= 16))
+        && (!('lastEnergyAtMs' in d) || (d.lastEnergyAtMs is number && d.lastEnergyAtMs >= 0))
+        && (!('lastComWindowKey' in d) || (d.lastComWindowKey is string && d.lastComWindowKey.size() <= 24))
+        && (!('activeShift' in d) || d.activeShift is map)
         && d.updatedAt is timestamp;
     }
 
@@ -356,7 +360,8 @@ service cloud.firestore {
             'day', 'cash', 'bankDeposit', 'loan', 'energy', 'news',
             'props', 'cars', 'inventory', 'propPrices', 'carPrices',
             'comPrices', 'comPrev', 'totalProfit', 'xp', 'companyName',
-            'jobId', 'shiftsDone', 'updatedAt'
+            'jobId', 'shiftsDone', 'lastDayKey', 'lastEnergyAtMs',
+            'lastComWindowKey', 'activeShift', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(saveId) && isOwner(userId) && saveId == 'ticaret';
       }
