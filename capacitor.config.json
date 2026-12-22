@@ -3,10 +3,6 @@
   "appName": "Karadeniz Kahvesi",
   "webDir": "dist",
   "bundledWebRuntime": false,
-  "server": {
-    "url": "https://ais-pre-arvfii7ymim4mzbuzfh4sg-1051134829281.europe-west2.run.app",
-    "cleartext": false
-  },
   "android": {
     "backgroundColor": "#071a30"
   },
