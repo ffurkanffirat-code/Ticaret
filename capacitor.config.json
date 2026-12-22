@@ -3,6 +3,11 @@
   "appName": "Karadeniz Kahvesi",
   "webDir": "dist",
   "bundledWebRuntime": false,
+  "plugins": {
+    "FirebaseAuthentication": {
+      "providers": ["google.com"]
+    }
+  },
   "android": {
     "backgroundColor": "#071a30"
   },

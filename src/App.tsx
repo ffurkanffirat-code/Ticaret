@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   ArrowRight,
   BookOpen,
@@ -462,7 +470,21 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      if (Capacitor.isNativePlatform()) {
+        const nativeResult = await FirebaseAuthentication.signInWithGoogle({
+          skipNativeAuth: true,
+        });
+        const idToken = nativeResult.credential?.idToken;
+        if (!idToken) {
+          throw new Error('Google kimlik belirteci alınamadı.');
+        }
+        await signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(idToken),
+        );
+      } else {
+        await signInWithPopup(auth, googleProvider);
+      }
       const p = await ensureGoogleProfile();
       setProfile(p);
       void refreshEconomyData(p);
@@ -473,7 +495,22 @@ export default function App() {
       );
     } catch (err) {
       console.error(err);
-      setAuthError('Google ile giriş tamamlanamadı. Tekrar deneyebilir veya misafir girebilirsiniz.');
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      if (
+        /(?:^|[^\d])10(?:[^\d]|$)|developer_error|12500|configuration|google-services|operation-not-allowed|provider.*disabled/i.test(
+          errorMessage,
+        )
+      ) {
+        setAuthError(
+          'Google girişi Android yapılandırmasını tamamlayın: Firebase Console’da Google sağlayıcısını etkinleştirin, Android uygulama kimliğini com.karadeniz.oyunkahvesi olarak ekleyin ve imza SHA-1 parmak izini kaydedin.',
+        );
+      } else if (/cancel|closed|dismiss/i.test(errorMessage)) {
+        setAuthError('Google giriş penceresi kapatıldı. Yeniden deneyebilirsiniz.');
+      } else {
+        setAuthError(
+          'Google ile giriş tamamlanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin veya misafir olarak girin.',
+        );
+      }
     } finally {
       setAuthLoading(false);
     }

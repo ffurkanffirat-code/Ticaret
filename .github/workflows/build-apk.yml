@@ -34,7 +34,14 @@ jobs:
       - name: Bağımlılıkları Yükle ve Web Derle
         run: |
           npm ci
+          if [ -z "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::FIREBASE_GOOGLE_SERVICES_JSON GitHub Actions secret eksik. Firebase Android google-services.json içeriğini repository secret olarak ekleyin."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > android/app/google-services.json
           npm run android:sync
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
 
       - name: Capacitor Android Projesi Oluştur ve APK Derle
         run: |
