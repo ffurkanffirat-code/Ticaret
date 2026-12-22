@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import {
+  ErrorCode,
+  FirebaseAuthentication,
+} from '@capacitor-firebase/authentication';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -475,12 +478,13 @@ export default function App() {
           skipNativeAuth: true,
         });
         const idToken = nativeResult.credential?.idToken;
+        const accessToken = nativeResult.credential?.accessToken;
         if (!idToken) {
           throw new Error('Google kimlik belirteci alınamadı.');
         }
         await signInWithCredential(
           auth,
-          GoogleAuthProvider.credential(idToken),
+          GoogleAuthProvider.credential(idToken, accessToken),
         );
       } else {
         await signInWithPopup(auth, googleProvider);
@@ -495,8 +499,18 @@ export default function App() {
       );
     } catch (err) {
       console.error(err);
+      const errorCode =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
       const errorMessage = err instanceof Error ? err.message : String(err);
-      if (
+      if (errorCode === ErrorCode.SignInCanceled) {
+        setAuthError('Google giriş penceresi kapatıldı. Yeniden deneyebilirsiniz.');
+      } else if (errorCode === ErrorCode.CredentialNotAvailable) {
+        setAuthError(
+          'Bu telefonda Google hesap oturumu bulunamadı veya Google yapılandırması eksik. Telefon ayarlarından bir Google hesabı ekleyip uygulamayı yeniden açın.',
+        );
+      } else if (
         /(?:^|[^\d])10(?:[^\d]|$)|developer_error|12500|configuration|google-services|operation-not-allowed|provider.*disabled/i.test(
           errorMessage,
         )
@@ -526,6 +540,9 @@ export default function App() {
   const handleLogout = async () => {
     if (profile && !profile.isGuest) {
       await signOut(auth).catch(() => {});
+      if (Capacitor.isNativePlatform()) {
+        await FirebaseAuthentication.signOut().catch(() => {});
+      }
     }
     setProfile(null);
     setLedger([]);
